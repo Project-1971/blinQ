@@ -55,16 +55,49 @@ footer input{flex:1;border-radius:20px;padding:10px 14px}footer button{display:g
 #dots{font-size:28px;letter-spacing:8px;min-height:36px}
 #kp{display:grid;grid-template-columns:repeat(3,72px);gap:12px}#kp button{height:60px;font-size:22px;background:var(--fld);color:var(--tx);border-radius:30px}
 #cover{position:fixed;inset:0;background:var(--bg);z-index:10}
+
+.b{touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;display:flow-root;padding:6px 9px 5px;margin-bottom:2px}
+.b.tail{margin-top:6px}.b.o.tail{border-bottom-right-radius:2px}.b.i.tail{border-bottom-left-radius:2px}
+.b.o.tail::after{content:"";position:absolute;right:-5px;bottom:0;width:10px;height:12px;background:var(--out);clip-path:polygon(0 0,0 100%,100% 100%)}
+.b.i.tail::after{content:"";position:absolute;left:-5px;bottom:0;width:10px;height:12px;background:var(--in);clip-path:polygon(100% 0,0 100%,100% 100%)}
+.tx{white-space:pre-wrap}.d .tx{font-style:italic;opacity:.8}
+.meta{float:right;margin:7px 0 -3px 12px;font-size:11px;color:rgba(255,255,255,.72);display:inline-flex;align-items:center;gap:3px}.i .meta{color:var(--mu)}
+.fwl{font-size:12px;color:var(--mu);font-style:italic;display:flex;gap:4px;align-items:center;margin-bottom:2px}.o .fwl{color:#E6E0FF}
+.dsep{align-self:center;margin:8px 0}.dsep span{background:var(--hd);color:var(--mu);font-size:12px;padding:4px 12px;border-radius:12px}
+#msgs{background-image:var(--wp);background-size:240px}
+.chav .av{width:36px;height:36px;font-size:15px}.chav{margin:0 4px}#chhd{cursor:pointer}
+footer{align-items:flex-end}footer button{background:none;color:var(--tx);width:40px;height:40px;display:grid;place-items:center;padding:0;border-radius:50%}footer #snd{background:var(--ac);color:#fff}
+.fld{flex:1;display:flex;align-items:center;background:var(--fld);border-radius:22px;padding:0 4px 0 14px}.fld input{flex:1;min-width:0;background:none;padding:10px 4px;color:var(--tx)}
+#mm{position:fixed;inset:0;z-index:6;background:rgba(0,0,0,.5);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.mmw{position:absolute;display:flex;flex-direction:column;gap:8px;max-width:92vw}
+.ebar{display:flex;gap:2px;align-items:center;background:var(--hd);border-radius:30px;padding:6px 8px}
+.ebar button{background:none;font-size:26px;padding:4px 6px;border-radius:50%}.ebar .sel{background:var(--fld)}.ebar .pl{color:var(--tx);background:var(--fld);width:36px;height:36px;display:grid;place-items:center;padding:0}
+.bclone .b{max-width:none;margin:0;transform:none}
+.mlist{background:var(--hd);border-radius:14px;overflow:hidden;width:230px}
+.mlist button{display:flex;justify-content:space-between;align-items:center;width:100%;background:none;color:var(--tx);border-bottom:1px solid var(--bg);border-radius:0;padding:14px 16px;text-align:left}.mlist .red{color:#ff6b81}
+#emp,#att,#fw{position:fixed;inset:0;z-index:7}#att{background:rgba(0,0,0,.35)}#fw{background:var(--bg);overflow:auto}
+.epn{position:absolute;left:0;right:0;bottom:0;max-height:44vh;overflow:auto;background:var(--hd);border-radius:16px 16px 0 0;display:grid;grid-template-columns:repeat(8,1fr);padding:10px 6px calc(10px + max(var(--sab,0px),env(safe-area-inset-bottom,0px)))}.epn button{background:none;font-size:24px;padding:6px 0}
+.ap{position:absolute;left:0;right:0;bottom:0;background:var(--hd);border-radius:16px 16px 0 0;display:grid;grid-template-columns:repeat(4,1fr);gap:14px;padding:20px 12px calc(20px + max(var(--sab,0px),env(safe-area-inset-bottom,0px)))}
+.ap button{background:none;color:var(--tx);display:flex;flex-direction:column;align-items:center;gap:8px;font-size:13px}.ap button svg{width:56px;height:56px;padding:14px;border-radius:50%;background:var(--fld)}
+.row.on{background:var(--hd)}#fw header b{flex:1}#fw header button{color:var(--acl);background:none}#fw header button:disabled{opacity:.4}
+#info{display:flex;flex-direction:column;height:100%}#infob{flex:1;overflow:auto;padding-bottom:30px}header .txt{font-size:16px;color:var(--acl)}
+.tiles{display:flex;gap:10px;padding:8px 16px}.tiles button{flex:1;background:var(--hd);color:var(--acl);display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 8px;border-radius:14px}.tiles span{color:var(--tx);font-size:14px}
+#sheet{z-index:8}#toast{z-index:12}
+.pic{width:min(240px,62vw);background:#0003 center/cover no-repeat;border-radius:6px;margin-bottom:4px;cursor:pointer}
+#pv,#vw{position:fixed;inset:0;z-index:7;background:#000}#pv{display:flex;flex-direction:column}#pv img{flex:1;min-height:0;width:100%;object-fit:contain}
+.pvb{display:flex;gap:8px;padding:10px 10px calc(10px + max(var(--sab,0px),env(safe-area-inset-bottom,0px)));background:var(--hd)}.pvb input{flex:1}
+.pvx{position:absolute;top:calc(10px + max(var(--sat,0px),env(safe-area-inset-top,0px)));left:12px;width:40px;height:40px;border-radius:50%;background:#0008;color:#fff;padding:0}
+#vw{display:grid;place-items:center}#vw img{max-width:100%;max-height:100%;object-fit:contain}
 </style></head><body>
 <div id="list" class="tab"><div class="top"><button class="cb" id="dotsb"></button><span id="st"></span><button class="cb" id="scanb"></button><button class="cb pr" id="addb"></button></div>
 <h1 id="ltitle"></h1><input id="sq" class="sq" data-p="Search|Search"><div id="rows"></div></div>
 <div id="grp" class="tab" hidden></div><div id="bro" class="tab" hidden></div><div id="you" class="tab" hidden></div>
-<div id="chat" hidden><header><button id="back">←</button><div class="ct"><b id="cname"></b><small id="cabout"></small></div><button id="csb"></button><button id="menu"></button></header>
+<div id="chat" hidden><header><button id="back">←</button><div class="chav" id="chav"></div><div class="ct" id="chhd"><b id="cname"></b><small id="cabout"></small></div><button id="csb"></button><button id="menu"></button></header>
 <input id="csq" class="sq" data-p="Search in chat|Search in chat" hidden>
 <div id="req" hidden><span data-l="Unknown person|Unknown person"></span> <button id="acc" data-l="Accept|Accept"></button> <button id="blk" data-l="Block|Block"></button></div>
 <div id="warn" hidden><span data-l="Safety code changed|Safety code changed"></span> <button id="wrs" data-l="Reset|Reset"></button></div>
 <div id="msgs"></div><div id="rb" hidden><span id="rbt"></span><button id="rbx">✕</button></div>
-<footer><input id="inp" data-p="Type a message|Type a message"><button id="snd"></button></footer></div>
+<footer><button id="plus"></button><div class="fld"><input id="inp" data-p="Message|Message"><button id="emo"></button></div><button id="cam2"></button><button id="snd"></button></footer></div>
 <div id="add" hidden><header><button id="back2">←</button><b data-l="Add contact|Add contact"></b></header>
 <div class="pad"><label><span data-l="Your name|Your name"></span> <input id="myname"></label><img id="qr" alt="QR"><small data-l="Ask the other person to scan this QR|Ask the other person to scan this QR"></small>
 <button id="saveqr" data-l="Save / share QR|Save / share QR"></button>
@@ -73,7 +106,10 @@ footer input{flex:1;border-radius:20px;padding:10px 14px}footer button{display:g
 <label class="btn"><span data-l="From gallery|From gallery"></span><input type="file" id="pick" accept="image/*" hidden></label>
 <video id="vid" playsinline muted hidden></video></div></div>
 <div id="pg" hidden><header><button id="pgback">←</button><b id="pgt"></b></header><div id="pgb"></div></div>
+<div id="info" hidden><header><button id="infoback">←</button><b>Contact info</b><button id="infoedit" class="txt">Edit</button></header><div id="infob"></div></div>
 <nav id="tabs"></nav>
+<input type="file" id="pimg" accept="image/*" hidden><input type="file" id="pcam" accept="image/*" capture="environment" hidden>
+<div id="pv" hidden></div><div id="vw" hidden></div><div id="mm" hidden></div><div id="emp" hidden></div><div id="att" hidden></div><div id="fw" hidden></div>
 <div id="lock" hidden><h2>BlinQ</h2><div id="dots">—</div><div id="kp"></div><button id="unl" hidden></button><button id="bio" hidden data-l="Biometric|Biometric"></button><small id="lerr"></small></div>
 <div id="cover" hidden></div><div id="toast" hidden></div><div id="sheet" hidden></div>
 <script type="module" src="./src/main.js"></script></body></html>

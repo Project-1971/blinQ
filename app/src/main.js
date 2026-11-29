@@ -2,6 +2,7 @@ import "@fontsource/roboto/400.css";
 import "@fontsource/roboto/500.css";
 import "@fontsource/roboto/700.css";
 import { App } from "@capacitor/app";
+import { mput, mget, mdel, mkeys } from "./media.js";
 import pkg from "../package.json";
 import QRCode from "qrcode";
 import { Capacitor } from "@capacitor/core";
@@ -22,7 +23,7 @@ const run = (fn) => { const p = q.then(fn); q = p.catch(() => {}); return p; }; 
 let curView = "list", lastMain = "list";
 const MAIN = ["list", "grp", "bro", "you"];
 const show = (v) => {
-  for (const x of [...MAIN, "chat", "add", "pg"]) $(x).hidden = x !== v;
+  for (const x of [...MAIN, "chat", "add", "pg", "info"]) $(x).hidden = x !== v;
   $("tabs").hidden = !MAIN.includes(v); curView = v; if (MAIN.includes(v)) lastMain = v;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === v));
   if (v === "list") renderList(); if (v === "you") renderYou();
@@ -46,41 +47,34 @@ const tx = (id, obj) => run(async () => {
 
 function renderMsgs() {
   if (!cur) return;
-  const f = $("csq").value.toLowerCase();
-  $("msgs").innerHTML = chat(cur).filter((m) => !f || m.x.toLowerCase().includes(f)).map((m) => {
-    const re = Object.values(m.re || {}).join("");
-    return `<div class="b ${m.s ? "s" : m.o ? "o" : "i"}" data-i="${m.i}">${m.r ? `<div class="q">${esc(m.r.x)}</div>` : ""}${esc(m.d || m.s ? tr(m.x) : m.x)}${re ? `<span class="re">${esc(re)}</span>` : ""}</div>`;
-  }).join("");
-  $("msgs").scrollTop = 1e9;
+  const f = $("csq").value.toLowerCase(); let last = "", side = null, out = "";
+  for (const m of chat(cur)) {
+    if (f && !m.x.toLowerCase().includes(f)) continue;
+    const dl = dayLabel(m.t); if (dl !== last) { out += `<div class="dsep"><span>${esc(dl)}</span></div>`; last = dl; side = null; }
+    if (m.s) { out += `<div class="b s">${esc(tr(m.x))}</div>`; side = null; continue; }
+    const re = Object.values(m.re || {}).join(""), tail = side !== m.o; side = m.o;
+    out += `<div class="b ${m.o ? "o" : "i"}${tail ? " tail" : ""}${m.d ? " d" : ""}" data-i="${m.i}">${m.fw ? `<div class="fwl">${ic("fwd", 12)} Forwarded</div>` : ""}${m.r ? `<div class="q">${esc(m.r.x)}</div>` : ""}${m.mt === "img" && !m.d ? `<div class="pic" data-mid="${m.mid}" style="aspect-ratio:${m.w || 4}/${m.h || 3}"></div>${m.cap ? `<span class="tx">${esc(m.cap)}</span>` : ""}` : `<span class="tx">${esc(m.d ? (m.o ? "You deleted this message" : "This message was deleted") : m.x)}</span>`}<span class="meta">${m.st ? ic("star", 11) + " " : ""}${clock(m.t)}${m.o && !m.d ? " " + ic("check", 13) : ""}</span>${re ? `<span class="re">${esc(re)}</span>` : ""}</div>`;
+  }
+  $("msgs").innerHTML = out; $("msgs").scrollTop = 1e9; hydrate();
 }
 function openChat(id) {
   cur = id; replyTo = null; $("rb").hidden = true; $("csq").value = ""; $("csq").hidden = true;
   const c = contacts()[id];
-  $("cname").textContent = c.name; $("cabout").textContent = c.about || ""; $("req").hidden = c.state !== "pending"; $("warn").hidden = !c.warn; $("msgs").style.background = c.wp || "";
+  $("cname").textContent = c.name; $("chav").innerHTML = avatar(c, c.name); $("cabout").textContent = c.about || ""; $("req").hidden = c.state !== "pending"; $("warn").hidden = !c.warn; applyWp(c);
   renderMsgs(); show("chat");
 }
 
 async function send() {
   const x = $("inp").value.trim(), id = cur; if (!x || !id) return;
   const msg = { i: uid(), o: 1, x, t: Date.now(), ...(replyTo && { r: replyTo }), ...(contacts()[id]?.dis && { exp: Date.now() + contacts()[id].dis * 1000 }) };
-  $("inp").value = "";
+  $("inp").value = ""; syncBar();
   try {
     await tx(id, { k: "m", i: msg.i, x, n: pref("v.n", "contacts") !== "none" ? myName() : "", ...(msg.r && { r: msg.r }) });
     addMsg(id, msg); playSent(); replyTo = null; $("rb").hidden = true;
-  } catch (e) { toast("Couldn't send: " + e.message); $("inp").value = x; }
+  } catch (e) { toast("Couldn't send: " + e.message); $("inp").value = x; syncBar(); }
   renderMsgs();
 }
 
-function msgMenu(i) {
-  const m = chat(cur).find((x) => x.i === i); if (!m || m.d || m.s) return; const id = cur;
-  const react = (e) => { patchMsg(id, i, (x) => (x.re = { ...x.re, me: e })); tx(id, { k: "re", i, e }).catch((er) => toast(er.message)); renderMsgs(); };
-  sheet([
-    ["↩ Reply", () => { replyTo = { i, x: m.x.slice(0, 80) }; $("rbt").textContent = "↩ " + replyTo.x; $("rb").hidden = false; $("inp").focus(); }],
-    ...["👍", "❤️", "😂", "😮", "😢", "🙏"].map((e) => [e, () => react(e)]),
-    ["🗑 Delete for me", () => { saveChat(id, chat(id).filter((x) => x.i !== i)); renderMsgs(); }],
-    ...(m.o ? [["🗑 Delete for everyone", () => tx(id, { k: "del", i }).then(() => { patchMsg(id, i, (x) => Object.assign(x, { x: GONE, d: 1, re: {} })); renderMsgs(); }).catch((er) => toast(er.message))]] : []),
-  ]);
-}
 function chatMenu() {
   const id = cur, c = contacts()[id], set = (p) => { saveContact(id, p); openChat(id); };
   sheet([
@@ -92,13 +86,7 @@ function chatMenu() {
   ]);
 }
 
-const applyTheme = () => { document.documentElement.dataset.theme = pref("theme", "dark"); statusIcons(); };
-const settingsItems = [() => { const t = pref("theme", "dark"); return [`🌗 থিম: ${t === "dark" ? "ডার্ক" : "লাইট"} (বদলাতে চাপুন)`, () => { setPref("theme", t === "dark" ? "light" : "dark"); applyTheme(); renderSettings(); }]; }];
-function renderSettings() {
-  const b = $("sbody"); b.innerHTML = "";
-  settingsItems.forEach((f) => { const [l, fn] = f(), x = document.createElement("button"); x.textContent = l; x.onclick = fn; b.append(x); });
-}
-
+const applyTheme = () => { document.documentElement.dataset.theme = pref("theme", "dark"); statusIcons(); applyWpVar(); };
 const seen = new Set();
 const onMsg = (m) => run(async () => {
   if (seen.has(m.id)) return; seen.add(m.id);
@@ -109,12 +97,13 @@ const onMsg = (m) => run(async () => {
     const p = JSON.parse(await decrypt(f, t, b)), k = p.k || "m";
     if (k === "m") {
       if (!c) saveContact(f, { name: p.n || "BlinQ " + f.slice(0, 5), state: "pending" });
-      addMsg(f, { i: p.i || uid(), o: 0, x: String(p.x), t: Date.now(), ...(c?.dis && { exp: Date.now() + c.dis * 1000 }), ...(p.r && { r: { i: p.r.i, x: String(p.r.x) } }) });
+      addMsg(f, { i: p.i || uid(), o: 0, x: String(p.x), t: Date.now(), ...(c?.dis && { exp: Date.now() + c.dis * 1000 }), ...(p.r && { r: { i: p.r.i, x: String(p.r.x) } }), ...(p.fw && { fw: 1 }) });
       if (!c?.mute) playRecv();
     } else if (k === "re") patchMsg(f, p.i, (x) => (x.re = { ...x.re, them: String(p.e).slice(0, 8) }));
-    else if (k === "del") patchMsg(f, p.i, (x) => { if (!x.o) Object.assign(x, { x: GONE, d: 1, re: {} }); });
+    else if (k === "del") patchMsg(f, p.i, (x) => { if (!x.o) { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: GONE, d: 1, re: {} }); } });
     else if (k === "dis" && c && [0, 3600, 86400, 604800].includes(p.s)) setDis(f, p.s, false);
     else if (k === "pf") gotProfile(f, p);
+    else if (k === "mc") await gotChunk(f, p);
     cur === f ? renderMsgs() : $("list").hidden || renderList();
   } catch (e) {
     if (fr && contacts()[fr] && /identity|trust/i.test(e.message)) { saveContact(fr, { warn: true }); if (cur === fr) openChat(fr); toast("⚠️ Safety code changed"); }
@@ -199,6 +188,18 @@ const IC = {
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5M12 17h.01"/>',
   heart: '<path d="M12 20s-8-5-8-10.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8 2.5C20 15 12 20 12 20z"/>',
   send: '<path d="M4 12l16-8-6 16-3-7z"/>',
+  star: '<path d="M12 4l2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8z"/>',
+  timer: '<circle cx="12" cy="13" r="7"/><path d="M12 9v4l2 2M10 3h4"/>',
+  trash: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6"/>',
+  reply: '<path d="M10 7L4 12l6 5M4 12h10a6 6 0 0 1 6 6"/>',
+  copy: '<rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/>',
+  check: '<path d="M5 12l4 4 10-10"/>',
+  smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
+  camera: '<path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13.5" r="3.5"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  image: '<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M4 17l5-4 4 3 3-2 4 3"/>',
+  file: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',
+  fwd: '<path d="M14 7l6 5-6 5M20 12H9a5 5 0 0 0-5 5"/>',
 };
 const ic = (n, s = 22) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
 const avatar = (v, name, big) => v?.photo ? `<img class="av${big ? " big" : ""}" src="${esc(v.photo)}">` : `<div class="av${big ? " big" : ""}">${esc((name || "?")[0] || "?")}</div>`;
@@ -212,7 +213,7 @@ function buildTabs() {
   $("tabs").innerHTML = TABS.map(([id, i, b, e]) => `<button data-t="${id}">${ic(i, 24)}<span>${esc(t(b, e))}</span></button>`).join("");
   $("tabs").onclick = (e) => { const id = e.target.closest("button")?.dataset.t; if (id) { if (id === "list") showArch = false; show(id); } };
   $("dotsb").innerHTML = ic("dots"); $("scanb").innerHTML = ic("scan"); $("addb").innerHTML = ic("plus");
-  $("csb").innerHTML = ic("search"); $("menu").innerHTML = ic("dots"); $("snd").innerHTML = ic("send");
+  $("csb").innerHTML = ic("search"); $("menu").innerHTML = ic("dots"); syncBar();
   soon("grp", "groups", ["Groups", "Groups"]); soon("bro", "bcast", ["Broadcasts", "Broadcasts"]);
 }
 function applyLang() {
@@ -323,7 +324,7 @@ const PG = {
   ])],
   storage: [["Storage and data", "Storage and data"], (b) => {
     const ids = Object.keys(contacts());
-    card(b, [{ l: t("Chats", "Chats"), v: String(ids.length) }, { l: t("Messages", "Messages"), v: String(ids.reduce((n, id) => n + chat(id).length, 0)) }, { l: t("Clear all chats", "Clear all chats"), f: () => confirm(t("All messages will be deleted. Sure?", "All messages will be deleted. Sure?")) && (ids.forEach((id) => saveChat(id, [])), refreshPg()) }]);
+    card(b, [{ l: t("Chats", "Chats"), v: String(ids.length) }, { l: t("Messages", "Messages"), v: String(ids.reduce((n, id) => n + chat(id).length, 0)) }, { l: t("Clear all chats", "Clear all chats"), f: () => confirm(t("All messages will be deleted. Sure?", "All messages will be deleted. Sure?")) && (ids.forEach((id) => { chat(id).forEach((x) => x.mid && mdel("m:" + x.mid)); saveChat(id, []); }), refreshPg()) }]);
   }],
   help: [["Help and feedback", "Help and feedback"], (b) => card(b, [{ i: "help", l: t("Version", "Version"), v: "v" + pkg.version }, { l: "BlinQ", v: t("Encrypted messaging", "Encrypted messaging") }])],
   edit: [["Edit profile", "Edit profile"], (b) => {
@@ -360,7 +361,7 @@ $("myname").onchange = (e) => { setMyName(e.target.value.trim()); drawQR(); };
 $("cam").onclick = startCam;
 $("back").onclick = () => { cur = null; show("list"); };
 $("back2").onclick = () => { stopCam(); show("list"); };
-$("pgback").onclick = () => show("you");
+$("pgback").onclick = () => goBack();
 $("snd").onclick = send;
 $("inp").onkeydown = (e) => { if (e.key === "Enter") send(); };
 $("acc").onclick = () => { saveContact(cur, { state: "ok" }); $("req").hidden = true; sendProfile(cur); };
@@ -368,7 +369,7 @@ $("blk").onclick = () => { saveContact(cur, { state: "blocked" }); cur = null; s
 
 // ---- v0.4.0: নিরাপত্তা ----
 const DIS = { 3600: "1 hour", 86400: "1 day", 604800: "7 days" };
-const wipe = () => { localStorage.clear(); location.reload(); };
+const wipe = () => { localStorage.clear(); indexedDB.deleteDatabase("blinq-media"); setTimeout(() => location.reload(), 300); };
 const pinSet = () => !!pref("pin", "");
 const rnd = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
 async function hashPin(pin, salt) {
@@ -387,7 +388,7 @@ function lock() { if (!pinSet()) return; $("lock").hidden = false; buildKp(); pi
 // Disappearing messages মেসেজ
 function purge() {
   const n = Date.now();
-  for (const id of Object.keys(contacts())) { const m = chat(id), k = m.filter((x) => !x.exp || x.exp > n); if (k.length !== m.length) saveChat(id, k); }
+  for (const id of Object.keys(contacts())) { const m = chat(id), k = m.filter((x) => !x.exp || x.exp > n); if (k.length !== m.length) { m.filter((x) => x.mid && x.exp && x.exp <= n).forEach((x) => mdel("m:" + x.mid)); saveChat(id, k); } }
   if (cur) renderMsgs(); if (!$("list").hidden) renderList();
 }
 function setDis(id, s, mine) {
@@ -447,10 +448,12 @@ const statusIcons = () => { try { window.BlinqNative.setDark(pref("theme", "dark
 
 function goBack() {
   if (!$("lock").hidden) return true;
+  for (const [id, fn] of [["mm", closeMM], ["emp", () => ($("emp").hidden = true)], ["att", () => ($("att").hidden = true)], ["fw", () => ($("fw").hidden = true)], ["pv", () => ($("pv").hidden = true)], ["vw", () => ($("vw").hidden = true)]]) if (!$(id).hidden) { fn(); return true; }
+  if (curView === "info") { openChat(cur); return true; }
   if (!$("sheet").hidden) { $("sheet").hidden = true; return true; }
   if (stream) { stopCam(); return true; }
   if (curView === "chat" && !$("csq").hidden) { $("csb").click(); return true; }
-  if (curView === "pg") { if (curPg === "blocked") openPg("privacy"); else show("you"); return true; }
+  if (curView === "pg") { if (curPg === "blocked") openPg("privacy"); else if (curPg === "starred") openInfo(cur); else show("you"); return true; }
   if (curView === "add") { stopCam(); show(lastMain); return true; }
   if (curView === "chat") { cur = null; show("list"); return true; }
   if (curView !== "list") { show("list"); return true; }
@@ -459,10 +462,182 @@ function goBack() {
 }
 App.addListener("backButton", () => { if (!goBack()) App.exitApp(); });
 
+// ---- v0.8.0: chat screen ----
+const QUICK = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+const EMOJI_SRC = "😀😃😄😁😆😅😂🤣😊😇🙂🙃😉😌😍🥰😘😗😙😚😋😛😜🤪😝🤑🤗🤭🤫🤔🤐🤨😐😑😶😏😒🙄😬🤥😔😪🤤😴😷🤒🤕🤢🤮🤧🥵🥶🥴😵🤯🤠🥳😎🤓🧐😕😟🙁😮😯😲😳🥺😦😧😨😰😥😢😭😱😖😣😞😓😩😫🥱😤😡😠🤬😈👿💀💩🤡👻👽🤖🎃👋🤚✋🖖👌🤏✌️🤞🤟🤘🤙👈👉👆👇👍👎✊👊🤛🤜👏🙌👐🤲🤝🙏💅💪👀🧠❤️🧡💛💚💙💜🖤🤍🤎💔💕💞💓💗💖💘💝💯🔥✨🌟⭐🎉🎊🎁🏆⚽🎮🎵🎶☕🍕🍔🍟🍰🌹🌈☀️🌙🚀✅❌⚡💡📌📷";
+const EMOJI = (typeof Intl.Segmenter === "function" ? [...new Intl.Segmenter().segment(EMOJI_SRC)].map((x) => x.segment) : Array.from(EMOJI_SRC)).filter((x) => x.trim());
+function picker(cb, keep) {
+  const p = $("emp");
+  p.innerHTML = `<div class="epn">${EMOJI.map((e) => `<button>${e}</button>`).join("")}</div>`; p.hidden = false;
+  p.onclick = (e) => { const b = e.target.closest("button"); if (!b) { p.hidden = true; return; } cb(b.textContent); if (!keep) p.hidden = true; };
+}
+function dayLabel(ts) { const d = new Date(ts); return d.toDateString() === new Date().toDateString() ? "Today" : d.toDateString() === new Date(Date.now() - 864e5).toDateString() ? "Yesterday" : d.toLocaleDateString([], { day: "numeric", month: "long", year: "numeric" }); }
+function clock(ts) { return new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
+
+async function sendMsg(id, x, extra = {}) {
+  const msg = { i: uid(), o: 1, x, t: Date.now(), ...extra, ...(contacts()[id]?.dis && { exp: Date.now() + contacts()[id].dis * 1000 }) };
+  await tx(id, { k: "m", i: msg.i, x, n: pref("v.n", "contacts") !== "none" ? myName() : "", ...(msg.fw && { fw: 1 }) });
+  addMsg(id, msg); return msg;
+}
+function startReply(m) { replyTo = { i: m.i, x: m.x.slice(0, 80) }; $("rbt").textContent = "↩ " + replyTo.x; $("rb").hidden = false; $("inp").focus(); }
+const copyMsg = (m) => (m.mt === "img" && !m.cap ? toast("Nothing to copy") : navigator.clipboard?.writeText(m.cap || m.x)).then(() => toast("Copied"), () => toast("Couldn't copy"));
+function react(m, e) {
+  const id = cur, on = m.re?.me === e;
+  patchMsg(id, m.i, (x) => { x.re = { ...x.re }; if (on) delete x.re.me; else x.re.me = e; });
+  tx(id, { k: "re", i: m.i, e: on ? "" : e }).catch((er) => toast(er.message)); renderMsgs();
+}
+function delMenu(m) {
+  const id = cur;
+  sheet([["Delete for me", () => { if (m.mid) mdel("m:" + m.mid); saveChat(id, chat(id).filter((x) => x.i !== m.i)); renderMsgs(); }],
+    ...(m.o && !m.d ? [["Delete for everyone", () => tx(id, { k: "del", i: m.i }).then(() => { patchMsg(id, m.i, (x) => { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: "You deleted this message", d: 1, re: {} }); }); renderMsgs(); }).catch((er) => toast(er.message))]] : [])]);
+}
+const moreMenu = (m) => sheet([["Forward", () => fwPick(m)], [m.st ? "Unstar" : "Star", () => { patchMsg(cur, m.i, (x) => (x.st = !x.st)); renderMsgs(); }]]);
+function fwPick(m) {
+  const list = Object.entries(contacts()).filter(([, c]) => c.state === "ok"); if (!list.length) return toast("No contacts to forward to");
+  const sel = new Set(), p = $("fw");
+  const draw = () => { p.innerHTML = `<header><button id="fwx">✕</button><b>Forward to</b><button id="fwgo" ${sel.size ? "" : "disabled"}>Send${sel.size ? " (" + sel.size + ")" : ""}</button></header>${list.map(([id, c]) => `<div class="row${sel.has(id) ? " on" : ""}" data-id="${id}">${avatar(c, c.name)}<div class="rt"><b>${esc(c.name)}</b></div>${sel.has(id) ? ic("check", 20) : ""}</div>`).join("")}`; p.hidden = false; };
+  draw();
+  p.onclick = async (e) => {
+    if (e.target.closest("#fwx")) { p.hidden = true; return; }
+    if (e.target.closest("#fwgo")) { p.hidden = true; for (const id of sel) { try { await (m.mt === "img" && !m.d ? sendImage(id, await mget("m:" + m.mid), m.w, m.h, m.cap || "", { fw: 1 }) : sendMsg(id, m.x, { fw: 1 })); } catch (er) { toast("Couldn't send: " + er.message); } } toast("Forwarded"); if (cur) renderMsgs(); return; }
+    const r = e.target.closest(".row"); if (!r) return; const id = r.dataset.id;
+    sel.has(id) ? sel.delete(id) : sel.size < 5 ? sel.add(id) : toast("You can select up to 5 chats"); draw();
+  };
+}
+function closeMM() { $("mm").hidden = true; $("mm").innerHTML = ""; }
+function openMsgMenu(i, el) {
+  const m = chat(cur).find((x) => x.i === i); if (!m || m.s) return;
+  const r = el.getBoundingClientRect(), mine = !!m.o, mm = $("mm");
+  const items = m.d ? [["Delete", "trash", () => delMenu(m), 1]] : [["Reply", "reply", () => startReply(m)], ["Copy", "copy", () => copyMsg(m)], ["Delete", "trash", () => delMenu(m), 1], ["More…", "dots", () => moreMenu(m)]];
+  mm.innerHTML = `<div class="mmw" style="${mine ? `right:${innerWidth - r.right}px;align-items:flex-end` : `left:${r.left}px;align-items:flex-start`}">${m.d ? "" : `<div class="ebar">${QUICK.map((e) => `<button data-e="${e}" class="${m.re?.me === e ? "sel" : ""}">${e}</button>`).join("")}<button data-e="+" class="pl">${ic("plus", 20)}</button></div>`}<div class="bclone" style="width:${r.width}px">${el.outerHTML}</div><div class="mlist">${items.map(([l, ico, , red], k) => `<button data-k="${k}" class="${red ? "red" : ""}"><span>${esc(l)}</span>${ic(ico, 20)}</button>`).join("")}</div></div>`;
+  mm.hidden = false; hydrate(mm);
+  const w = mm.firstElementChild, bar = w.querySelector(".ebar"), sat = parseFloat(document.documentElement.style.getPropertyValue("--sat")) || 0;
+  w.style.top = Math.max(sat + 8, Math.min(r.top - (bar ? bar.offsetHeight + 8 : 0), innerHeight - w.offsetHeight - 12)) + "px";
+  mm.onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return closeMM();
+    if (b.dataset.e === "+") return picker((em) => { closeMM(); react(m, em); });
+    if (b.dataset.e) { closeMM(); return react(m, b.dataset.e); }
+    if (b.dataset.k) { const it = items[+b.dataset.k]; closeMM(); it[2](); }
+  };
+}
+let lp = null;
+$("msgs").onclick = null;
+$("msgs").addEventListener("pointerdown", (e) => {
+  const el = e.target.closest(".b"); if (!el || !el.dataset.i) return;
+  const st = { el, x: e.clientX, y: e.clientY, mode: "", d: 0 };
+  st.t = setTimeout(() => { if (!st.mode) { st.mode = "lp"; navigator.vibrate?.(15); openMsgMenu(el.dataset.i, el); } }, 380); lp = st;
+});
+$("msgs").addEventListener("pointermove", (e) => {
+  if (!lp || lp.mode === "lp") return;
+  const dx = e.clientX - lp.x, dy = e.clientY - lp.y;
+  if (!lp.mode) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { clearTimeout(lp.t); lp = null; return; }
+    if (dx > 10 && dx > Math.abs(dy)) { clearTimeout(lp.t); lp.mode = "sw"; } else if (Math.abs(dx) > 10) { clearTimeout(lp.t); lp = null; return; }
+  }
+  if (lp.mode === "sw") { lp.d = Math.min(Math.max(dx, 0), 90); lp.el.style.transform = `translateX(${lp.d}px)`; }
+});
+const endLp = () => {
+  if (!lp) return; clearTimeout(lp.t); const { el, mode, d } = lp; lp = null;
+  if (mode === "sw") { el.style.transition = "transform .15s"; el.style.transform = ""; setTimeout(() => (el.style.transition = ""), 170); if (d >= 60) { const m = chat(cur).find((x) => x.i === el.dataset.i); if (m && !m.d) startReply(m); } }
+};
+$("msgs").addEventListener("pointerup", endLp); $("msgs").addEventListener("pointercancel", endLp);
+
+function syncBar() {
+  const has = $("inp").value.trim().length > 0;
+  $("snd").innerHTML = ic(has ? "send" : "mic", 22); $("cam2").hidden = has;
+  $("plus").innerHTML = ic("plus", 26); $("emo").innerHTML = ic("smile", 22); $("cam2").innerHTML = ic("camera", 24);
+}
+$("inp").oninput = syncBar;
+$("snd").onclick = () => ($("inp").value.trim() ? send() : toast("Voice messages are coming soon"));
+$("cam2").onclick = () => $("pcam").click();
+$("emo").onclick = () => picker((e) => { const i = $("inp"); i.setRangeText(e, i.selectionStart, i.selectionEnd, "end"); syncBar(); }, true);
+$("plus").onclick = () => { $("att").innerHTML = `<div class="ap">${[["image", "Photos", "p"], ["camera", "Camera", "c"], ["file", "Document", ""], ["you", "Contact", ""]].map(([i, l, a]) => `<button data-a="${a}">${ic(i, 28)}<span>${l}</span></button>`).join("")}</div>`; $("att").hidden = false; };
+$("att").onclick = (e) => { $("att").hidden = true; const b = e.target.closest("button"); if (!b) return; if (b.dataset.a === "p") $("pimg").click(); else if (b.dataset.a === "c") $("pcam").click(); else toast("Coming soon"); };
+
+function wpTile(dark) {
+  const P = { be: '<path d="M4 6h16v10H11l-5 4v-4H4z"/><path d="M8 11q4 3 8 0M9.5 13l-.6 1.4M12 13.6v1.6M14.5 13l.6 1.4"/>', ey: '<path d="M3 11q9 8 18 0"/><path d="M6.5 14.2l-1.8 2.4M12 15.8v3M17.5 14.2l1.8 2.4"/>', lk: IC.lock, ky: IC.key, sh: '<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>', ht: IC.heart, st: IC.star, sp: '<path d="M12 3v6M12 15v6M3 12h6M15 12h6"/>', qb: '<circle cx="11" cy="11" r="7"/><path d="M15.5 15.5l4 4"/>', dt: '<circle cx="12" cy="12" r="2.5"/>' };
+  const pos = [["be", 16, 20, -10, 1.3], ["lk", 108, 14, 12, 1.1], ["ht", 188, 28, -8, 1.1], ["ky", 58, 86, 18, 1.1], ["ey", 142, 92, -6, 1.3], ["sh", 12, 148, 8, 1.1], ["qb", 92, 158, -14, 1.2], ["st", 172, 158, 14, 1.0], ["sp", 130, 204, 0, 0.8], ["dt", 40, 208, 0, 0.9], ["be", 196, 204, 10, 1.0]];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240"><g fill="none" stroke="${dark ? "#fff" : "#4B3AA8"}" stroke-opacity="${dark ? 0.055 : 0.09}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${pos.map(([k, x, y, r, s]) => `<g transform="translate(${x} ${y}) scale(${s}) rotate(${r} 12 12)">${P[k]}</g>`).join("")}</g></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+function applyWpVar() { document.documentElement.style.setProperty("--wp", wpTile(pref("theme", "dark") === "dark")); }
+function applyWp(c) { const m = $("msgs"); m.style.backgroundColor = c.wp || ""; m.style.backgroundImage = c.nop ? "none" : ""; }
+function wpMenu(id) { const set = (p) => { saveContact(id, p); openInfo(id); }; sheet([["Default", () => set({ wp: "", nop: false })], ["Pattern off", () => set({ nop: true })], ["Green", () => set({ wp: "#0d2b25", nop: false })], ["Blue", () => set({ wp: "#0f2233", nop: false })], ["Purple", () => set({ wp: "#241a35", nop: false })]]); }
+const disMenu = (id) => sheet([["Off", 0], ["1 hour", 3600], ["1 day", 86400], ["7 days", 604800]].map(([l, s]) => [l, () => { setDis(id, s, true); openInfo(id); }]));
+function showSafety(id) { const s = safety(id), c = contacts()[id]; alert(s ? `Your and ${c.name}'s safety code (must be identical on both phones):\n\n${s}\n\nCompare in person or by phone.` : "Code not ready yet, exchange a message first."); }
+function openInfo(id) {
+  const c = contacts()[id], b = $("infob"); cur = id;
+  b.innerHTML = `<div class="prof">${c.about ? `<div class="note">${esc(c.about)}</div>` : ""}${avatar(c, c.name, 1)}<h2>${esc(c.name)}</h2><small>ID: ${esc(id.slice(0, 8))}…</small></div><div class="tiles"><button id="i-s">${ic("search")}<span>Search</span></button><button id="i-m">${ic("bell")}<span>${c.mute ? "Unmute" : "Mute"}</span></button></div>`;
+  card(b, [{ i: "star", l: "Starred", v: String(chat(id).filter((m) => m.st).length), f: () => openPg("starred") }, { i: "palette", l: "Chat theme", f: () => wpMenu(id) }, { i: "timer", l: "Disappearing messages", v: c.dis ? DIS[c.dis] : "Off", f: () => disMenu(id) }, { i: "lock", l: "Safety code", f: () => showSafety(id) }]);
+  card(b, [{ l: c.pin ? "Remove from Favourites" : "Add to Favourites", f: () => { saveContact(id, { pin: !c.pin }); openInfo(id); } }, { l: "Clear chat", f: () => confirm("Clear this chat?") && (chat(id).forEach((x) => x.mid && mdel("m:" + x.mid)), saveChat(id, []), openInfo(id)) }]);
+  card(b, [{ l: "Block " + c.name, f: () => confirm("Block " + c.name + "?") && (saveContact(id, { state: "blocked" }), (cur = null), show("list")) }]);
+  $("i-s").onclick = () => { openChat(id); $("csq").hidden = false; $("csq").focus(); };
+  $("i-m").onclick = () => { saveContact(id, { mute: !c.mute }); openInfo(id); };
+  show("info");
+}
+PG.starred = [["Starred", "Starred"], (b) => { const l = chat(cur).filter((m) => m.st).map((m) => ({ i: "star", l: m.x.slice(0, 80), v: clock(m.t), f: () => openChat(cur) })); l.length ? card(b, l) : (b.innerHTML = '<p class="empty">No starred messages</p>'); }];
+$("infoback").onclick = () => openChat(cur);
+$("infoedit").onclick = () => { const n = prompt("New name", contacts()[cur].name); if (n?.trim()) { saveContact(cur, { name: n.trim().slice(0, 30), renamed: true }); openInfo(cur); } };
+$("chhd").onclick = $("chav").onclick = () => openInfo(cur);
+
+// ---- v0.9.0: photos ----
+const imgCache = new Map(), CHUNK = 24000;
+function hydrate(root = document) {
+  root.querySelectorAll(".pic[data-mid]").forEach(async (el) => {
+    const mid = el.dataset.mid; let u = imgCache.get(mid);
+    if (!u) { u = await mget("m:" + mid); if (!u) return; if (imgCache.size > 30) imgCache.clear(); imgCache.set(mid, u); }
+    el.style.backgroundImage = `url("${u}")`;
+  });
+}
+async function shrink(file, max = 1280, q = 0.68) {
+  const bmp = await createImageBitmap(file), s = Math.min(1, max / Math.max(bmp.width, bmp.height)), w = Math.round(bmp.width * s), h = Math.round(bmp.height * s);
+  const c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(bmp, 0, 0, w, h);
+  return { url: c.toDataURL("image/jpeg", q), w, h };
+}
+// ছবি টুকরো করে (প্রতিটি আলাদা এনক্রিপ্টেড মেসেজ) পাঠানো হয়, প্রাপকের ফোনে জোড়া লাগে
+async function sendImage(id, url, w, h, caption = "", extra = {}) {
+  const b64 = url.split(",")[1], total = Math.ceil(b64.length / CHUNK), mid = uid() + uid();
+  await mput("m:" + mid, url);
+  for (let q = 0; q < total; q++) await tx(id, { k: "mc", i: mid, q, c: total, d: b64.slice(q * CHUNK, (q + 1) * CHUNK), ...(q === 0 && { w, h, cap: caption.slice(0, 500), nm: pref("v.n", "contacts") !== "none" ? myName() : "", ...(extra.fw && { fw: 1 }) }) });
+  addMsg(id, { i: uid(), o: 1, x: caption || "📷 Photo", cap: caption, t: Date.now(), mt: "img", mid, w, h, ...extra, ...(contacts()[id]?.dis && { exp: Date.now() + contacts()[id].dis * 1000 }) });
+}
+async function gotChunk(f, p) {
+  if (typeof p.i !== "string" || p.i.length > 40 || !Number.isInteger(p.q) || !Number.isInteger(p.c) || p.c < 1 || p.c > 40 || p.q < 0 || p.q >= p.c || typeof p.d !== "string" || p.d.length > 30000) return;
+  if (!contacts()[f]) saveContact(f, { name: (p.nm && String(p.nm).slice(0, 30)) || "BlinQ " + f.slice(0, 5), state: "pending" });
+  const c = contacts()[f]; if (c.state === "blocked") return;
+  const key = `c:${f}:${p.i}:`; await mput(key + p.q, p.d);
+  if (p.q === 0) await mput(key + "meta", { w: p.w | 0, h: p.h | 0, cap: String(p.cap || "").slice(0, 500), fw: p.fw ? 1 : 0 });
+  const have = (await mkeys(key)).filter((k) => !String(k).endsWith("meta")).length; if (have < p.c) return;
+  const meta = (await mget(key + "meta")) || {}; let b64 = ""; for (let n = 0; n < p.c; n++) b64 += (await mget(key + n)) || "";
+  for (let n = 0; n < p.c; n++) await mdel(key + n); await mdel(key + "meta");
+  if (!/^[A-Za-z0-9+/=]+$/.test(b64) || b64.length > 1.2e6) return;
+  const mid = f.slice(0, 6) + p.i; await mput("m:" + mid, "data:image/jpeg;base64," + b64);
+  addMsg(f, { i: uid(), o: 0, x: meta.cap || "📷 Photo", cap: meta.cap || "", t: Date.now(), mt: "img", mid, w: meta.w, h: meta.h, ...(meta.fw && { fw: 1 }), ...(c.dis && { exp: Date.now() + c.dis * 1000 }) });
+  if (!c.mute) playRecv();
+}
+async function pickImage(file) {
+  if (!file || !cur) return;
+  try {
+    const { url, w, h } = await shrink(file), pv = $("pv");
+    pv.innerHTML = `<img src="${url}"><div class="pvb"><input id="pvc" maxlength="300" placeholder="Add a caption"><button id="pvs">Send</button></div><button id="pvx" class="pvx">✕</button>`; pv.hidden = false;
+    pv.onclick = async (e) => {
+      if (e.target.closest("#pvx")) { pv.hidden = true; return; }
+      if (!e.target.closest("#pvs")) return;
+      const cap = $("pvc").value.trim(), id = cur; pv.hidden = true; toast("Sending photo…");
+      try { await sendImage(id, url, w, h, cap); if (cur === id) renderMsgs(); playSent(); } catch (er) { toast("Couldn't send: " + er.message); }
+    };
+  } catch { toast("Couldn't read that photo"); }
+}
+$("pimg").onchange = $("pcam").onchange = (e) => { pickImage(e.target.files[0]); e.target.value = ""; };
+let noClick = 0;
+$("msgs").addEventListener("click", (e) => { const p = e.target.closest(".pic"); if (!p || Date.now() < noClick) return; mget("m:" + p.dataset.mid).then((u) => { if (!u) return; $("vw").innerHTML = `<img src="${u}"><button class="pvx">✕</button>`; $("vw").hidden = false; }); });
+$("vw").onclick = () => ($("vw").hidden = true);
+$("msgs").addEventListener("pointerup", () => { if (lp?.mode === "sw") noClick = Date.now() + 300; }, true);
+
 (async () => {
   applyTheme();
   me = await loadOrCreateIdentity(); await initSignal();
   $("myname").value = myName();
   connect(me, onMsg, (s) => ($("st").textContent = tr(s)), (ws) => ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })));
-  applyLang(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); lock();
+  applyLang(); syncBar(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); lock();
 })();
