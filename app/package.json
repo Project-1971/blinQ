@@ -1,6 +1,6 @@
 {
   "name": "blinq-app",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,7 +17,9 @@
     "qrcode": "^1.5.4",
     "@capacitor/filesystem": "^6.0.0",
     "@capacitor/share": "^6.0.0",
-    "@aparajita/capacitor-biometric-auth": "^8.0.0"
+    "@aparajita/capacitor-biometric-auth": "^8.0.0",
+    "@capacitor/app": "^6.0.0",
+    "@fontsource/roboto": "^5.1.0"
   },
   "devDependencies": {
     "@capacitor/cli": "^6.1.2",
