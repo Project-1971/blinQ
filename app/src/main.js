@@ -2,6 +2,7 @@ import "@fontsource/roboto/400.css";
 import "@fontsource/roboto/500.css";
 import "@fontsource/roboto/700.css";
 import { App } from "@capacitor/app";
+import { Browser } from "@capacitor/browser";
 import { mput, mget, mdel, mkeys } from "./media.js";
 import pkg from "../package.json";
 import QRCode from "qrcode";
@@ -12,7 +13,7 @@ import jsQR from "jsqr";
 import { BiometricAuth } from "@aparajita/capacitor-biometric-auth";
 import { loadOrCreateIdentity } from "./identity.js";
 import { connect, RELAY } from "./relay.js";
-import { initSignal, myBundle, myIk, startSession, encrypt, decrypt, safety, resetPeer } from "./signal.js";
+import { initSignal, myBundle, myIk, startSession, encrypt, decrypt, safety, resetPeer, peerIk } from "./signal.js";
 import { contacts, saveContact, chat, saveChat, addMsg, patchMsg, myName, setMyName, pref, setPref } from "./data.js";
 
 const $ = (i) => document.getElementById(i);
@@ -26,7 +27,7 @@ const show = (v) => {
   for (const x of [...MAIN, "chat", "add", "pg", "info"]) $(x).hidden = x !== v;
   $("tabs").hidden = !MAIN.includes(v); curView = v; if (MAIN.includes(v)) lastMain = v;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === v));
-  if (v === "list") renderList(); if (v === "you") renderYou();
+  if (v === "list") renderList(); if (v === "you") renderYou(); if (v === "grp") renderGroupsTab("g"); if (v === "bro") renderGroupsTab("b");
 };
 
 let replyTo = null, showArch = false;
@@ -39,50 +40,73 @@ const sheet = (items) => {
   s.hidden = false;
   s.onclick = (e) => { const i = e.target.dataset?.i; if (i === undefined) return; s.hidden = true; if (i !== "x") items[i][1](); };
 };
-const tx = (id, obj) => run(async () => {
+const tx1 = (id, obj) => run(async () => {
   const e = await encrypt(id, JSON.stringify(obj));
   const r = await fetch(`${RELAY}/send/${id}`, { method: "POST", body: btoa(JSON.stringify({ f: me.id, ...e })) });
   if (r.status !== 202) throw new Error("Relay " + r.status);
 });
 
+let divAt = 0, divN = 0, fresh = true, selMode = false;
+const selSet = new Set();
+const linkify = (s) => esc(s).replace(/https?:\/\/[^\s<]+/g, (u) => `<a class="lk" data-u="${u}">${u}</a>`);
+const fmtSize = (n) => (n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB");
+function bubbleBody(m) {
+  if (m.d) return `<span class="tx">${esc(m.o ? "You deleted this message" : "This message was deleted")}</span>`;
+  if (m.mt === "img") return `<div class="pic" data-mid="${m.mid}" style="aspect-ratio:${m.w || 4}/${m.h || 3}"></div>${m.cap ? `<span class="tx">${linkify(m.cap)}</span>` : ""}`;
+  if (m.mt === "doc") return `<div class="doc" data-mid="${m.mid}" data-fn="${esc(m.fn || "file")}">${ic("file", 30)}<div><b>${esc(m.fn || "File")}</b><small>${fmtSize(m.fs || 0)}</small></div></div>`;
+  if (m.mt === "voice") return voiceBody(m);
+  if (m.mt === "card") return `<div class="cardm">${avatar({}, m.card.nm)}<div><b>${esc(m.card.nm)}</b><small>BlinQ contact</small></div><button class="addc" data-cid="${esc(m.card.id)}" data-ik="${esc(m.card.ik)}" data-nm="${esc(m.card.nm)}">${contacts()[m.card.id] ? "Message" : "Add"}</button></div>`;
+  return `<span class="tx">${linkify(m.x)}</span>`;
+}
 function renderMsgs() {
   if (!cur) return;
-  const f = $("csq").value.toLowerCase(); let last = "", side = null, out = "";
+  const cm = contacts()[cur] || {};
+  const f = $("csq").value.toLowerCase(), m2 = $("msgs"), prev = m2.scrollTop, atEnd = m2.scrollHeight - m2.scrollTop - m2.clientHeight < 200;
+  let last = "", side = null, out = "", dv = !divAt;
   for (const m of chat(cur)) {
     if (f && !m.x.toLowerCase().includes(f)) continue;
     const dl = dayLabel(m.t); if (dl !== last) { out += `<div class="dsep"><span>${esc(dl)}</span></div>`; last = dl; side = null; }
+    if (!dv && !m.o && m.t >= divAt) { out += `<div class="dsep nw"><span>${divN} new message${divN > 1 ? "s" : ""}</span></div>`; dv = true; side = null; }
     if (m.s) { out += `<div class="b s">${esc(tr(m.x))}</div>`; side = null; continue; }
-    const re = Object.values(m.re || {}).join(""), tail = side !== m.o; side = m.o;
-    out += `<div class="b ${m.o ? "o" : "i"}${tail ? " tail" : ""}${m.d ? " d" : ""}" data-i="${m.i}">${m.fw ? `<div class="fwl">${ic("fwd", 12)} Forwarded</div>` : ""}${m.r ? `<div class="q">${esc(m.r.x)}</div>` : ""}${m.mt === "img" && !m.d ? `<div class="pic" data-mid="${m.mid}" style="aspect-ratio:${m.w || 4}/${m.h || 3}"></div>${m.cap ? `<span class="tx">${esc(m.cap)}</span>` : ""}` : `<span class="tx">${esc(m.d ? (m.o ? "You deleted this message" : "This message was deleted") : m.x)}</span>`}<span class="meta">${m.st ? ic("star", 11) + " " : ""}${clock(m.t)}${m.o && !m.d ? " " + ic("check", 13) : ""}</span>${re ? `<span class="re">${esc(re)}</span>` : ""}</div>`;
+    const re = Object.values(m.re || {}).join(""), sk = m.o ? "me" : m.u || "them", tail = side !== sk; side = sk;
+    out += `<div class="b ${m.o ? "o" : "i"}${tail ? " tail" : ""}${m.d ? " d" : ""}${selSet.has(m.i) ? " sel" : ""}" data-i="${m.i}">${cm.g && !m.o && m.u && tail ? `<div class="sn" style="color:${hue(m.u)}">${esc(memName(cm, m.u))}</div>` : ""}${m.fw ? `<div class="fwl">${ic("fwd", 12)} Forwarded</div>` : ""}${m.r ? `<div class="q" data-j="${esc(m.r.i)}">${esc(m.r.x)}</div>` : ""}${bubbleBody(m)}<span class="meta">${m.st ? ic("star", 11) + " " : ""}${clock(m.t)}${m.o && !m.d ? " " + ic(m.q ? "clock" : "check", 13) : ""}</span>${re ? `<span class="re">${esc(re)}</span>` : ""}</div>`;
   }
-  $("msgs").innerHTML = out; $("msgs").scrollTop = 1e9; hydrate();
+  m2.innerHTML = out; hydrate();
+  if (fresh) { fresh = false; const nw = m2.querySelector(".nw"); if (nw) nw.scrollIntoView({ block: "center" }); else m2.scrollTop = 1e9; } else m2.scrollTop = atEnd ? 1e9 : prev;
+  $("dn").hidden = true;
 }
 function openChat(id) {
   cur = id; replyTo = null; $("rb").hidden = true; $("csq").value = ""; $("csq").hidden = true;
   const c = contacts()[id];
-  $("cname").textContent = c.name; $("chav").innerHTML = avatar(c, c.name); $("cabout").textContent = c.about || ""; $("req").hidden = c.state !== "pending"; $("warn").hidden = !c.warn; applyWp(c);
+  divAt = c.ur ? c.uf : 0; divN = c.ur || 0; if (c.ur) saveContact(id, { ur: 0, uf: 0 }); fresh = true; selMode = false; selSet.clear(); $("sb").hidden = true; document.querySelector("#chat footer").hidden = false; $("inp").value = c.dr || ""; syncBar();
+  $("cname").textContent = c.name; $("chav").innerHTML = avatar(c, c.name); $("cabout").textContent = c.g ? groupSub(c) : c.b ? c.mem.length + " recipients" : c.about || ""; $("req").hidden = c.state !== "pending"; $("warn").hidden = !c.warn; applyWp(c);
   renderMsgs(); show("chat");
 }
 
 async function send() {
   const x = $("inp").value.trim(), id = cur; if (!x || !id) return;
-  const msg = { i: uid(), o: 1, x, t: Date.now(), ...(replyTo && { r: replyTo }), ...(contacts()[id]?.dis && { exp: Date.now() + contacts()[id].dis * 1000 }) };
-  $("inp").value = ""; syncBar();
-  try {
-    await tx(id, { k: "m", i: msg.i, x, n: pref("v.n", "contacts") !== "none" ? myName() : "", ...(msg.r && { r: msg.r }) });
-    addMsg(id, msg); playSent(); replyTo = null; $("rb").hidden = true;
-  } catch (e) { toast("Couldn't send: " + e.message); $("inp").value = x; syncBar(); }
-  renderMsgs();
+  if (contacts()[id]?.left) return toast("You left this group");
+  const msg = { i: uid(), o: 1, x, t: Date.now(), q: 1, ...(replyTo && { r: replyTo }), ...(contacts()[id]?.dis && { exp: Date.now() + contacts()[id].dis * 1000 }) };
+  $("inp").value = ""; saveContact(id, { dr: "" }); syncBar(); addMsg(id, msg); replyTo = null; $("rb").hidden = true; fresh = false; renderMsgs(); $("msgs").scrollTop = 1e9; flushQ();
 }
-
+let flushing = false;
+async function flushQ() {
+  if (flushing) return; flushing = true;
+  try {
+    for (const id of Object.keys(contacts())) for (const m of chat(id).filter((x) => x.o && x.q)) {
+      try { await tx(id, { k: "m", i: m.i, x: m.x, n: pref("v.n", "contacts") !== "none" ? myName() : "", ...(m.r && { r: m.r }), ...(m.fw && { fw: 1 }) }); patchMsg(id, m.i, (x) => { delete x.q; }); playSent(); if (cur === id) renderMsgs(); } catch { return; }
+    }
+  } finally { flushing = false; }
+}
+setInterval(flushQ, 15000); addEventListener("online", flushQ);
 function chatMenu() {
   const id = cur, c = contacts()[id], set = (p) => { saveContact(id, p); openChat(id); };
   sheet([
     [c.pin ? "📌 Unpin" : "📌 Pin", () => set({ pin: !c.pin })],
     [c.arch ? "Unarchive" : "🗄 Archive", () => { saveContact(id, { arch: !c.arch }); show("list"); }],
-    [c.mute ? "🔔 Unmute" : "🔇 Mute", () => set({ mute: !c.mute })],
-    ["🎨 Wallpaper", () => sheet([["Default", () => set({ wp: "" })], ["Green", () => set({ wp: "#0d2b25" })], ["Blue", () => set({ wp: "#0f2233" })], ["Purple", () => set({ wp: "#241a35" })]])],
-    ...chatExtra.map((f) => f(id, c)),
+    [c.mute ? "🔔 Unmute" : "🔇 Mute", () => muteMenu(id, c)],
+    ["🎨 Chat theme", () => wpMenu(id)],
+    ...(c.g || c.b ? [] : chatExtra.map((f) => f(id, c))),
   ]);
 }
 
@@ -95,15 +119,17 @@ const onMsg = (m) => run(async () => {
     const { f, t, b } = JSON.parse(atob(m.d)), c = contacts()[(fr = f)];
     if (c?.state === "blocked") return;
     const p = JSON.parse(await decrypt(f, t, b)), k = p.k || "m";
+    if (p.g || k === "gu" || k === "gl") { await gotGroup(f, p, k, c); return; }
     if (k === "m") {
       if (!c) saveContact(f, { name: p.n || "BlinQ " + f.slice(0, 5), state: "pending" });
       addMsg(f, { i: p.i || uid(), o: 0, x: String(p.x), t: Date.now(), ...(c?.dis && { exp: Date.now() + c.dis * 1000 }), ...(p.r && { r: { i: p.r.i, x: String(p.r.x) } }), ...(p.fw && { fw: 1 }) });
-      if (!c?.mute) playRecv();
+      if (!c?.mute) playRecv(); bump(f);
     } else if (k === "re") patchMsg(f, p.i, (x) => (x.re = { ...x.re, them: String(p.e).slice(0, 8) }));
     else if (k === "del") patchMsg(f, p.i, (x) => { if (!x.o) { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: GONE, d: 1, re: {} }); } });
     else if (k === "dis" && c && [0, 3600, 86400, 604800].includes(p.s)) setDis(f, p.s, false);
     else if (k === "pf") gotProfile(f, p);
     else if (k === "mc") await gotChunk(f, p);
+    else if (k === "cc") gotCard(f, p);
     cur === f ? renderMsgs() : $("list").hidden || renderList();
   } catch (e) {
     if (fr && contacts()[fr] && /identity|trust/i.test(e.message)) { saveContact(fr, { warn: true }); if (cur === fr) openChat(fr); toast("⚠️ Safety code changed"); }
@@ -200,6 +226,10 @@ const IC = {
   image: '<rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M4 17l5-4 4 3 3-2 4 3"/>',
   file: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',
   fwd: '<path d="M14 7l6 5-6 5M20 12H9a5 5 0 0 0-5 5"/>',
+  down: '<path d="M6 9l6 6 6-6"/>',
+  play: '<path d="M8 5l11 7-11 7z"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
 };
 const ic = (n, s = 22) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
 const avatar = (v, name, big) => v?.photo ? `<img class="av${big ? " big" : ""}" src="${esc(v.photo)}">` : `<div class="av${big ? " big" : ""}">${esc((name || "?")[0] || "?")}</div>`;
@@ -225,12 +255,13 @@ function applyLang() {
 
 function renderList() {
   const f = $("sq").value.toLowerCase();
+  $("chips").innerHTML = [["all", "All"], ["unread", "Unread"], ["fav", "Favourites"]].map(([k, l]) => `<button data-f="${k}" class="${lf === k ? "on" : ""}">${l}</button>`).join("");
   $("ltitle").textContent = showArch ? t("Archived", "Archived") : t("Chats", "Chats");
-  const rows = Object.entries(contacts()).filter(([, v]) => v.state !== "blocked" && !!v.arch === showArch)
+  const rows = Object.entries(contacts()).filter(([, v]) => v.state !== "blocked" && !!v.arch === showArch).filter(([, v]) => lf === "all" || (lf === "unread" ? v.ur : v.pin))
     .map(([id, v]) => ({ id, v, m: chat(id).at(-1) }))
     .filter(({ v, m }) => !f || v.name.toLowerCase().includes(f) || m?.x.toLowerCase().includes(f))
     .sort((a, b) => !!b.v.pin - !!a.v.pin || (b.m?.t || 0) - (a.m?.t || 0))
-    .map(({ id, v, m }) => `<div class="row" data-id="${id}">${avatar(v, v.name)}<div class="rt"><div class="rn"><b>${v.pin ? "📌 " : ""}${esc(v.name)}${v.state === "pending" ? esc(" " + tr("(request)")) : ""}</b><small>${m ? fmt(m.t) : ""}</small></div><small>${esc(m ? tr(m.x) : "")}${v.mute ? " 🔇" : ""}</small></div></div>`);
+    .map(({ id, v, m }) => `<div class="row" data-id="${id}">${avatar(v, v.name)}<div class="rt"><div class="rn"><b>${v.pin ? "📌 " : ""}${esc(v.name)}${v.state === "pending" ? esc(" " + tr("(request)")) : ""}</b><small>${m ? fmt(m.t) : ""}</small></div><div class="rn"><small class="pv">${v.dr && cur !== id ? `<span class="dft">Draft:</span> ${esc(v.dr)}` : (m?.o && !m.d ? ic(m.q ? "clock" : "check", 12) + " " : "") + (v.g && m?.u ? esc(memName(v, m.u)) + ": " : "") + esc(m ? tr(m.x) : "")}</small>${v.mute ? ic("bell", 14) : ""}${v.ur ? `<span class="bdg">${v.ur > 99 ? "99+" : v.ur}</span>` : ""}</div></div></div>`);
   $("rows").innerHTML = rows.join("") || `<p class="empty">${esc(tr(showArch ? "Archive is empty" : "No chats yet. Tap + to add a contact."))}</p>`;
   document.querySelectorAll(".row").forEach((r) => (r.onclick = () => openChat(r.dataset.id)));
 }
@@ -238,7 +269,7 @@ function renderList() {
 // প্রোফাইল শেয়ার
 const profilePayload = () => { const v = (k) => pref("v." + k, "contacts") !== "none"; return { k: "pf", ...(v("a") && { a: pref("about", "") }), ...(v("p") && { p: pref("photo", "") }), ...(v("n") && { n: myName() }) }; };
 const sendProfile = (id) => tx(id, profilePayload()).catch(() => {});
-const broadcastProfile = () => Object.entries(contacts()).filter(([, c]) => c.state === "ok").forEach(([id]) => sendProfile(id));
+const broadcastProfile = () => Object.entries(contacts()).filter(([, c]) => c.state === "ok" && !c.g && !c.b).forEach(([id]) => sendProfile(id));
 function gotProfile(f, p) {
   const c = contacts()[f], u = {};
   if (!c) { u.name = (p.n && String(p.n).slice(0, 30)) || "BlinQ " + f.slice(0, 5); u.state = "pending"; }
@@ -348,7 +379,7 @@ const PG = {
 function openPg(k) { curPg = k; const [[b, e], fn] = PG[k]; $("pgt").textContent = t(b, e); $("pgb").innerHTML = ""; fn($("pgb")); show("pg"); }
 const refreshPg = () => curPg && openPg(curPg);
 
-$("dotsb").onclick = () => sheet([[showArch ? t("Chats", "Chats") : t("Archived chats", "Archived chats"), () => { showArch = !showArch; renderList(); }], [t("Add contact", "Add contact"), () => { show("add"); drawQR(); }]]);
+$("dotsb").onclick = () => sheet([[showArch ? t("Chats", "Chats") : t("Archived chats", "Archived chats"), () => { showArch = !showArch; renderList(); }], [t("Add contact", "Add contact"), () => { show("add"); drawQR(); }], ["New group", () => newGroupPanel("g")]]);
 $("scanb").onclick = () => { show("add"); drawQR(); startCam(); };
 $("addb").onclick = () => { show("add"); drawQR(); };
 $("sq").oninput = renderList;
@@ -388,6 +419,7 @@ function lock() { if (!pinSet()) return; $("lock").hidden = false; buildKp(); pi
 // Disappearing messages মেসেজ
 function purge() {
   const n = Date.now();
+  Object.entries(contacts()).forEach(([id, c]) => { if (c.mute > 1 && c.mute < n) saveContact(id, { mute: false }); });
   for (const id of Object.keys(contacts())) { const m = chat(id), k = m.filter((x) => !x.exp || x.exp > n); if (k.length !== m.length) { m.filter((x) => x.mid && x.exp && x.exp <= n).forEach((x) => mdel("m:" + x.mid)); saveChat(id, k); } }
   if (cur) renderMsgs(); if (!$("list").hidden) renderList();
 }
@@ -448,12 +480,14 @@ const statusIcons = () => { try { window.BlinqNative.setDark(pref("theme", "dark
 
 function goBack() {
   if (!$("lock").hidden) return true;
+  if (rec) { recFinish(false); return true; }
+  if (selMode) { endSelect(); return true; }
   for (const [id, fn] of [["mm", closeMM], ["emp", () => ($("emp").hidden = true)], ["att", () => ($("att").hidden = true)], ["fw", () => ($("fw").hidden = true)], ["pv", () => ($("pv").hidden = true)], ["vw", () => ($("vw").hidden = true)]]) if (!$(id).hidden) { fn(); return true; }
   if (curView === "info") { openChat(cur); return true; }
   if (!$("sheet").hidden) { $("sheet").hidden = true; return true; }
   if (stream) { stopCam(); return true; }
   if (curView === "chat" && !$("csq").hidden) { $("csb").click(); return true; }
-  if (curView === "pg") { if (curPg === "blocked") openPg("privacy"); else if (curPg === "starred") openInfo(cur); else show("you"); return true; }
+  if (curView === "pg") { if (curPg === "blocked") openPg("privacy"); else if (["starred", "media", "wp"].includes(curPg)) openInfo(cur); else show("you"); return true; }
   if (curView === "add") { stopCam(); show(lastMain); return true; }
   if (curView === "chat") { cur = null; show("list"); return true; }
   if (curView !== "list") { show("list"); return true; }
@@ -480,7 +514,7 @@ async function sendMsg(id, x, extra = {}) {
   addMsg(id, msg); return msg;
 }
 function startReply(m) { replyTo = { i: m.i, x: m.x.slice(0, 80) }; $("rbt").textContent = "↩ " + replyTo.x; $("rb").hidden = false; $("inp").focus(); }
-const copyMsg = (m) => (m.mt === "img" && !m.cap ? toast("Nothing to copy") : navigator.clipboard?.writeText(m.cap || m.x)).then(() => toast("Copied"), () => toast("Couldn't copy"));
+const copyMsg = (m) => ((m.mt === "img" && !m.cap) || ["voice", "doc", "card"].includes(m.mt) ? toast("Nothing to copy") : navigator.clipboard?.writeText(m.cap || m.x)).then(() => toast("Copied"), () => toast("Couldn't copy"));
 function react(m, e) {
   const id = cur, on = m.re?.me === e;
   patchMsg(id, m.i, (x) => { x.re = { ...x.re }; if (on) delete x.re.me; else x.re.me = e; });
@@ -499,7 +533,7 @@ function fwPick(m) {
   draw();
   p.onclick = async (e) => {
     if (e.target.closest("#fwx")) { p.hidden = true; return; }
-    if (e.target.closest("#fwgo")) { p.hidden = true; for (const id of sel) { try { await (m.mt === "img" && !m.d ? sendImage(id, await mget("m:" + m.mid), m.w, m.h, m.cap || "", { fw: 1 }) : sendMsg(id, m.x, { fw: 1 })); } catch (er) { toast("Couldn't send: " + er.message); } } toast("Forwarded"); if (cur) renderMsgs(); return; }
+    if (e.target.closest("#fwgo")) { p.hidden = true; for (const id of sel) { try { for (const mm of [].concat(m)) await (mm.mt === "img" && !mm.d ? sendImage(id, await mget("m:" + mm.mid), mm.w, mm.h, mm.cap || "", { fw: 1 }) : mm.mt === "doc" && !mm.d ? sendDoc(id, mm.mid, mm.fn, mm.fs, mm.mime, { fw: 1 }) : mm.mt === "voice" ? sendVoice(id, (await mget("m:" + mm.mid)).split(",")[1], mm.ns, mm.dur, mm.wf, { fw: 1 }) : mm.mt === "card" ? sendCard(id, mm.card, { fw: 1 }) : sendMsg(id, mm.x, { fw: 1 })); } catch (er) { toast("Couldn't send: " + er.message); } } toast("Forwarded"); if (cur) renderMsgs(); return; }
     const r = e.target.closest(".row"); if (!r) return; const id = r.dataset.id;
     sel.has(id) ? sel.delete(id) : sel.size < 5 ? sel.add(id) : toast("You can select up to 5 chats"); draw();
   };
@@ -508,7 +542,7 @@ function closeMM() { $("mm").hidden = true; $("mm").innerHTML = ""; }
 function openMsgMenu(i, el) {
   const m = chat(cur).find((x) => x.i === i); if (!m || m.s) return;
   const r = el.getBoundingClientRect(), mine = !!m.o, mm = $("mm");
-  const items = m.d ? [["Delete", "trash", () => delMenu(m), 1]] : [["Reply", "reply", () => startReply(m)], ["Copy", "copy", () => copyMsg(m)], ["Delete", "trash", () => delMenu(m), 1], ["More…", "dots", () => moreMenu(m)]];
+  const items = m.d ? [["Delete", "trash", () => delMenu(m), 1]] : [["Reply", "reply", () => startReply(m)], ["Copy", "copy", () => copyMsg(m)], ["Forward", "fwd", () => fwPick(m)], [m.st ? "Unstar" : "Star", "star", () => toggleStar(m)], ["Select", "check", () => startSelect(m)], ["Delete", "trash", () => delMenu(m), 1]];
   mm.innerHTML = `<div class="mmw" style="${mine ? `right:${innerWidth - r.right}px;align-items:flex-end` : `left:${r.left}px;align-items:flex-start`}">${m.d ? "" : `<div class="ebar">${QUICK.map((e) => `<button data-e="${e}" class="${m.re?.me === e ? "sel" : ""}">${e}</button>`).join("")}<button data-e="+" class="pl">${ic("plus", 20)}</button></div>`}<div class="bclone" style="width:${r.width}px">${el.outerHTML}</div><div class="mlist">${items.map(([l, ico, , red], k) => `<button data-k="${k}" class="${red ? "red" : ""}"><span>${esc(l)}</span>${ic(ico, 20)}</button>`).join("")}</div></div>`;
   mm.hidden = false; hydrate(mm);
   const w = mm.firstElementChild, bar = w.querySelector(".ebar"), sat = parseFloat(document.documentElement.style.getPropertyValue("--sat")) || 0;
@@ -548,11 +582,11 @@ function syncBar() {
   $("plus").innerHTML = ic("plus", 26); $("emo").innerHTML = ic("smile", 22); $("cam2").innerHTML = ic("camera", 24);
 }
 $("inp").oninput = syncBar;
-$("snd").onclick = () => ($("inp").value.trim() ? send() : toast("Voice messages are coming soon"));
+$("snd").onclick = () => { if ($("inp").value.trim()) send(); };
 $("cam2").onclick = () => $("pcam").click();
 $("emo").onclick = () => picker((e) => { const i = $("inp"); i.setRangeText(e, i.selectionStart, i.selectionEnd, "end"); syncBar(); }, true);
-$("plus").onclick = () => { $("att").innerHTML = `<div class="ap">${[["image", "Photos", "p"], ["camera", "Camera", "c"], ["file", "Document", ""], ["you", "Contact", ""]].map(([i, l, a]) => `<button data-a="${a}">${ic(i, 28)}<span>${l}</span></button>`).join("")}</div>`; $("att").hidden = false; };
-$("att").onclick = (e) => { $("att").hidden = true; const b = e.target.closest("button"); if (!b) return; if (b.dataset.a === "p") $("pimg").click(); else if (b.dataset.a === "c") $("pcam").click(); else toast("Coming soon"); };
+$("plus").onclick = () => { $("att").innerHTML = `<div class="ap">${[["image", "Photos", "p"], ["camera", "Camera", "c"], ["file", "Document", "d"], ["you", "Contact", "k"]].map(([i, l, a]) => `<button data-a="${a}">${ic(i, 28)}<span>${l}</span></button>`).join("")}</div>`; $("att").hidden = false; };
+$("att").onclick = (e) => { $("att").hidden = true; const b = e.target.closest("button"); if (!b) return; if (b.dataset.a === "p") $("pimg").click(); else if (b.dataset.a === "c") $("pcam").click(); else if (b.dataset.a === "d") $("pdoc").click(); else if (b.dataset.a === "k") ccPick(); else toast("Coming soon"); };
 
 function wpTile(dark) {
   const P = { be: '<path d="M4 6h16v10H11l-5 4v-4H4z"/><path d="M8 11q4 3 8 0M9.5 13l-.6 1.4M12 13.6v1.6M14.5 13l.6 1.4"/>', ey: '<path d="M3 11q9 8 18 0"/><path d="M6.5 14.2l-1.8 2.4M12 15.8v3M17.5 14.2l1.8 2.4"/>', lk: IC.lock, ky: IC.key, sh: '<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>', ht: IC.heart, st: IC.star, sp: '<path d="M12 3v6M12 15v6M3 12h6M15 12h6"/>', qb: '<circle cx="11" cy="11" r="7"/><path d="M15.5 15.5l4 4"/>', dt: '<circle cx="12" cy="12" r="2.5"/>' };
@@ -561,18 +595,19 @@ function wpTile(dark) {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 function applyWpVar() { document.documentElement.style.setProperty("--wp", wpTile(pref("theme", "dark") === "dark")); }
-function applyWp(c) { const m = $("msgs"); m.style.backgroundColor = c.wp || ""; m.style.backgroundImage = c.nop ? "none" : ""; }
-function wpMenu(id) { const set = (p) => { saveContact(id, p); openInfo(id); }; sheet([["Default", () => set({ wp: "", nop: false })], ["Pattern off", () => set({ nop: true })], ["Green", () => set({ wp: "#0d2b25", nop: false })], ["Blue", () => set({ wp: "#0f2233", nop: false })], ["Purple", () => set({ wp: "#241a35", nop: false })]]); }
+function applyWp(c) { const m = $("msgs"); m.style.backgroundColor = (c.wp ?? pref("wp", "")) || ""; m.style.backgroundImage = (c.nop ?? (pref("nop", "0") === "1")) ? "none" : ""; }
+function wpMenu(id) { cur = id; openPg("wp"); }
 const disMenu = (id) => sheet([["Off", 0], ["1 hour", 3600], ["1 day", 86400], ["7 days", 604800]].map(([l, s]) => [l, () => { setDis(id, s, true); openInfo(id); }]));
 function showSafety(id) { const s = safety(id), c = contacts()[id]; alert(s ? `Your and ${c.name}'s safety code (must be identical on both phones):\n\n${s}\n\nCompare in person or by phone.` : "Code not ready yet, exchange a message first."); }
 function openInfo(id) {
+  if (contacts()[id]?.g || contacts()[id]?.b) return openGroupInfo(id);
   const c = contacts()[id], b = $("infob"); cur = id;
   b.innerHTML = `<div class="prof">${c.about ? `<div class="note">${esc(c.about)}</div>` : ""}${avatar(c, c.name, 1)}<h2>${esc(c.name)}</h2><small>ID: ${esc(id.slice(0, 8))}…</small></div><div class="tiles"><button id="i-s">${ic("search")}<span>Search</span></button><button id="i-m">${ic("bell")}<span>${c.mute ? "Unmute" : "Mute"}</span></button></div>`;
-  card(b, [{ i: "star", l: "Starred", v: String(chat(id).filter((m) => m.st).length), f: () => openPg("starred") }, { i: "palette", l: "Chat theme", f: () => wpMenu(id) }, { i: "timer", l: "Disappearing messages", v: c.dis ? DIS[c.dis] : "Off", f: () => disMenu(id) }, { i: "lock", l: "Safety code", f: () => showSafety(id) }]);
+  card(b, [{ i: "image", l: "Media", v: String(chat(id).filter((m) => m.mt === "img" && !m.d).length), f: () => openPg("media") }, { i: "star", l: "Starred", v: String(chat(id).filter((m) => m.st).length), f: () => openPg("starred") }, { i: "palette", l: "Chat theme", f: () => wpMenu(id) }, { i: "timer", l: "Disappearing messages", v: c.dis ? DIS[c.dis] : "Off", f: () => disMenu(id) }, { i: "lock", l: "Safety code", f: () => showSafety(id) }]);
   card(b, [{ l: c.pin ? "Remove from Favourites" : "Add to Favourites", f: () => { saveContact(id, { pin: !c.pin }); openInfo(id); } }, { l: "Clear chat", f: () => confirm("Clear this chat?") && (chat(id).forEach((x) => x.mid && mdel("m:" + x.mid)), saveChat(id, []), openInfo(id)) }]);
   card(b, [{ l: "Block " + c.name, f: () => confirm("Block " + c.name + "?") && (saveContact(id, { state: "blocked" }), (cur = null), show("list")) }]);
   $("i-s").onclick = () => { openChat(id); $("csq").hidden = false; $("csq").focus(); };
-  $("i-m").onclick = () => { saveContact(id, { mute: !c.mute }); openInfo(id); };
+  $("i-m").onclick = () => muteMenu(id, c);
   show("info");
 }
 PG.starred = [["Starred", "Starred"], (b) => { const l = chat(cur).filter((m) => m.st).map((m) => ({ i: "star", l: m.x.slice(0, 80), v: clock(m.t), f: () => openChat(cur) })); l.length ? card(b, l) : (b.innerHTML = '<p class="empty">No starred messages</p>'); }];
@@ -583,6 +618,7 @@ $("chhd").onclick = $("chav").onclick = () => openInfo(cur);
 // ---- v0.9.0: photos ----
 const imgCache = new Map(), CHUNK = 24000;
 function hydrate(root = document) {
+  paintV();
   root.querySelectorAll(".pic[data-mid]").forEach(async (el) => {
     const mid = el.dataset.mid; let u = imgCache.get(mid);
     if (!u) { u = await mget("m:" + mid); if (!u) return; if (imgCache.size > 30) imgCache.clear(); imgCache.set(mid, u); }
@@ -601,19 +637,19 @@ async function sendImage(id, url, w, h, caption = "", extra = {}) {
   for (let q = 0; q < total; q++) await tx(id, { k: "mc", i: mid, q, c: total, d: b64.slice(q * CHUNK, (q + 1) * CHUNK), ...(q === 0 && { w, h, cap: caption.slice(0, 500), nm: pref("v.n", "contacts") !== "none" ? myName() : "", ...(extra.fw && { fw: 1 }) }) });
   addMsg(id, { i: uid(), o: 1, x: caption || "📷 Photo", cap: caption, t: Date.now(), mt: "img", mid, w, h, ...extra, ...(contacts()[id]?.dis && { exp: Date.now() + contacts()[id].dis * 1000 }) });
 }
-async function gotChunk(f, p) {
+async function gotChunk(f, p, gid) {
   if (typeof p.i !== "string" || p.i.length > 40 || !Number.isInteger(p.q) || !Number.isInteger(p.c) || p.c < 1 || p.c > 40 || p.q < 0 || p.q >= p.c || typeof p.d !== "string" || p.d.length > 30000) return;
-  if (!contacts()[f]) saveContact(f, { name: (p.nm && String(p.nm).slice(0, 30)) || "BlinQ " + f.slice(0, 5), state: "pending" });
-  const c = contacts()[f]; if (c.state === "blocked") return;
+  if (!gid && !contacts()[f]) saveContact(f, { name: (p.nm && String(p.nm).slice(0, 30)) || "BlinQ " + f.slice(0, 5), state: "pending" });
+  const c = contacts()[gid || f]; if (c.state === "blocked") return;
   const key = `c:${f}:${p.i}:`; await mput(key + p.q, p.d);
-  if (p.q === 0) await mput(key + "meta", { w: p.w | 0, h: p.h | 0, cap: String(p.cap || "").slice(0, 500), fw: p.fw ? 1 : 0 });
+  if (p.q === 0) await mput(key + "meta", { w: p.w | 0, h: p.h | 0, cap: String(p.cap || "").slice(0, 500), fw: p.fw ? 1 : 0, dt: ["doc", "voice"].includes(p.dt) ? p.dt : "img", dur: Math.min(p.dur | 0, 120), ns: Math.min(p.ns | 0, 1.5e6), wf: Array.isArray(p.wf) ? p.wf.slice(0, 48).map((v) => v & 31) : [], fn: String(p.fn || "").slice(0, 80), mime: String(p.mime || "").slice(0, 60) });
   const have = (await mkeys(key)).filter((k) => !String(k).endsWith("meta")).length; if (have < p.c) return;
   const meta = (await mget(key + "meta")) || {}; let b64 = ""; for (let n = 0; n < p.c; n++) b64 += (await mget(key + n)) || "";
   for (let n = 0; n < p.c; n++) await mdel(key + n); await mdel(key + "meta");
   if (!/^[A-Za-z0-9+/=]+$/.test(b64) || b64.length > 1.2e6) return;
-  const mid = f.slice(0, 6) + p.i; await mput("m:" + mid, "data:image/jpeg;base64," + b64);
-  addMsg(f, { i: uid(), o: 0, x: meta.cap || "📷 Photo", cap: meta.cap || "", t: Date.now(), mt: "img", mid, w: meta.w, h: meta.h, ...(meta.fw && { fw: 1 }), ...(c.dis && { exp: Date.now() + c.dis * 1000 }) });
-  if (!c.mute) playRecv();
+  const isDoc = meta.dt === "doc", isV = meta.dt === "voice", mime = isV ? "audio/x-adpcm" : isDoc ? (/^[a-z]+\/[a-z0-9.+-]+$/i.test(meta.mime || "") ? meta.mime : "application/octet-stream") : "image/jpeg", mid = f.slice(0, 6) + p.i; await mput("m:" + mid, `data:${mime};base64,` + b64);
+  addMsg(gid || f, { i: uid(), o: 0, ...(gid && { u: f }), t: Date.now(), mid, ...(isV ? { x: "🎤 Voice message", mt: "voice", dur: meta.dur, ns: meta.ns, wf: meta.wf } : isDoc ? { x: "📄 " + (meta.fn || "File"), mt: "doc", fn: meta.fn, fs: Math.round(b64.length * 0.75), mime } : { x: meta.cap || "📷 Photo", cap: meta.cap || "", mt: "img", w: meta.w, h: meta.h }), ...(meta.fw && { fw: 1 }), ...(c.dis && { exp: Date.now() + c.dis * 1000 }) });
+  if (!c.mute) playRecv(); bump(gid || f);
 }
 async function pickImage(file) {
   if (!file || !cur) return;
@@ -630,14 +666,356 @@ async function pickImage(file) {
 }
 $("pimg").onchange = $("pcam").onchange = (e) => { pickImage(e.target.files[0]); e.target.value = ""; };
 let noClick = 0;
-$("msgs").addEventListener("click", (e) => { const p = e.target.closest(".pic"); if (!p || Date.now() < noClick) return; mget("m:" + p.dataset.mid).then((u) => { if (!u) return; $("vw").innerHTML = `<img src="${u}"><button class="pvx">✕</button>`; $("vw").hidden = false; }); });
 $("vw").onclick = () => ($("vw").hidden = true);
 $("msgs").addEventListener("pointerup", () => { if (lp?.mode === "sw") noClick = Date.now() + 300; }, true);
+
+// ---- v0.10.0 ----
+const WP_COLORS = [["", "Default"], ["#0d2b25", "Green"], ["#0f2233", "Blue"], ["#241a35", "Purple"], ["#2b1620", "Wine"], ["#2a2415", "Olive"], ["#14202b", "Slate"], ["#1a1a1a", "Black"], ["#3a2a55", "Violet"], ["#12302f", "Teal"]];
+PG.wp = [["Chat theme", "Chat theme"], (b) => {
+  const c0 = contacts()[cur], id = cur, sel = { wp: c0.wp ?? pref("wp", ""), nop: c0.nop ?? (pref("nop", "0") === "1") };
+  b.innerHTML = `<div class="wpv" id="wpv"><div class="b i tail"><span class="tx">Hello!</span><span class="meta">10:30</span></div><div class="b o tail"><span class="tx">Hi! How are you?</span><span class="meta">10:31 ${ic("check", 13)}</span></div></div><div class="wpg" id="wpg"></div><div class="wpa"><label><input type="checkbox" id="wpp"> Doodle pattern</label><button id="wps1">Set for this chat</button><button id="wps2" class="alt">Set for all chats</button></div>`;
+  const paint = () => { const v = $("wpv"); v.style.backgroundColor = sel.wp || ""; v.style.backgroundImage = sel.nop ? "none" : ""; $("wpp").checked = !sel.nop; $("wpg").innerHTML = WP_COLORS.map(([c, n]) => `<button class="sw${sel.wp === c ? " on" : ""}" data-c="${c}" title="${n}" style="${c ? `background:${c}` : ""}">${sel.wp === c ? ic("check", 20) : ""}</button>`).join(""); };
+  paint();
+  $("wpg").onclick = (e) => { const s = e.target.closest(".sw"); if (s) { sel.wp = s.dataset.c; paint(); } };
+  $("wpp").onchange = (e) => { sel.nop = !e.target.checked; paint(); };
+  $("wps1").onclick = () => { saveContact(id, { wp: sel.wp, nop: sel.nop }); toast("Chat theme set"); openInfo(id); };
+  $("wps2").onclick = () => { setPref("wp", sel.wp); setPref("nop", sel.nop ? "1" : "0"); Object.keys(contacts()).forEach((k) => saveContact(k, { wp: undefined, nop: undefined })); toast("Chat theme set for all chats"); openInfo(id); };
+}];
+PG.media = [["Media", "Media"], (b) => { const l = chat(cur).filter((m) => m.mt === "img" && !m.d); b.innerHTML = l.length ? `<div class="mgrid">${l.map((m) => `<div class="pic sq" data-mid="${m.mid}"></div>`).join("")}</div>` : '<p class="empty">No media</p>'; hydrate(b); b.onclick = (e) => { const p = e.target.closest(".pic"); if (p) openViewer(p.dataset.mid); }; }];
+
+function bump(f) { if (cur !== f || curView !== "chat" || document.hidden) { const c = contacts()[f]; saveContact(f, { ur: (c.ur || 0) + 1, uf: c.uf || Date.now() }); } }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && curView === "chat" && cur) saveContact(cur, { ur: 0, uf: 0 }); });
+let lf = "all";
+$("chips").onclick = (e) => { const b = e.target.closest("button"); if (b) { lf = b.dataset.f; renderList(); } };
+$("inp").oninput = () => { syncBar(); if (cur) saveContact(cur, { dr: $("inp").value }); };
+$("msgs").addEventListener("scroll", () => { const m = $("msgs"); $("dn").hidden = m.scrollHeight - m.scrollTop - m.clientHeight < 320; });
+$("dn").innerHTML = ic("down"); $("dn").onclick = () => ($("msgs").scrollTop = 1e9);
+$("sbs").innerHTML = ic("star"); $("sbf").innerHTML = ic("fwd"); $("sbd").innerHTML = ic("trash");
+
+function muteMenu(id, c) {
+  const done = () => (curView === "info" ? openInfo(id) : curView === "chat" ? openChat(id) : renderList());
+  if (c.mute) { saveContact(id, { mute: false }); return done(); }
+  sheet([["8 hours", () => { saveContact(id, { mute: Date.now() + 288e5 }); done(); }], ["1 week", () => { saveContact(id, { mute: Date.now() + 6048e5 }); done(); }], ["Always", () => { saveContact(id, { mute: 1 }); done(); }]]);
+}
+const toggleStar = (m) => { patchMsg(cur, m.i, (x) => (x.st = !x.st)); renderMsgs(); };
+function startSelect(m) { selMode = true; selSet.clear(); selSet.add(m.i); selUI(); }
+function toggleSel(i) { selSet.has(i) ? selSet.delete(i) : selSet.add(i); if (!selSet.size) return endSelect(); selUI(); }
+function endSelect() { selMode = false; selSet.clear(); selUI(); }
+function selUI() { document.querySelector("#chat footer").hidden = selMode; $("sb").hidden = !selMode; $("sbn").textContent = selSet.size + " selected"; renderMsgs(); }
+const selMsgs = () => chat(cur).filter((m) => selSet.has(m.i));
+const delLocal = (m) => { if (m.mid) mdel("m:" + m.mid); saveChat(cur, chat(cur).filter((x) => x.i !== m.i)); };
+const delAll = (id, m) => tx(id, { k: "del", i: m.i }).then(() => patchMsg(id, m.i, (x) => { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: "You deleted this message", d: 1, re: {} }); })).catch((er) => toast(er.message));
+$("sbx").onclick = endSelect;
+$("sbs").onclick = () => { const ms = selMsgs(), all = ms.every((m) => m.st); ms.forEach((m) => patchMsg(cur, m.i, (x) => (x.st = !all))); endSelect(); };
+$("sbf").onclick = () => { const ms = selMsgs().filter((m) => !m.d); if (ms.length) { fwPick(ms); endSelect(); } };
+$("sbd").onclick = () => { const ms = selMsgs(), id = cur; sheet([["Delete for me", () => { ms.forEach(delLocal); endSelect(); }], ...(ms.every((m) => m.o && !m.d) ? [["Delete for everyone", async () => { for (const m of ms) await delAll(id, m); endSelect(); }]] : [])]); };
+
+let vwMid = "";
+function openViewer(mid) { mget("m:" + mid).then((u) => { if (!u) return; vwMid = mid; $("vw").innerHTML = `<img src="${u}"><button class="pvx">✕</button><button class="vsv">Save / Share</button>`; $("vw").hidden = false; }); }
+$("vw").onclick = (e) => { if (e.target.closest(".vsv")) return shareBlob(vwMid, "blinq-photo.jpg"); $("vw").hidden = true; };
+async function shareBlob(mid, fn) {
+  try { const u = await mget("m:" + mid); if (!u) return toast("File not found"); const safe = fn.replace(/[^\w.\- ]/g, "_") || "file"; const r = await Filesystem.writeFile({ path: safe, data: u.split(",")[1], directory: Directory.Cache }); await Share.share({ title: safe, url: r.uri }); }
+  catch (e) { if (!/cancel/i.test(String(e.message))) toast("Couldn't open: " + e.message); }
+}
+async function sendDoc(id, srcMid, fn, fs, mime, extra = {}) {
+  const url = await mget("m:" + srcMid), b64 = url.split(",")[1], total = Math.ceil(b64.length / CHUNK), mid = uid() + uid();
+  await mput("m:" + mid, url);
+  for (let q = 0; q < total; q++) await tx(id, { k: "mc", i: mid, q, c: total, d: b64.slice(q * CHUNK, (q + 1) * CHUNK), ...(q === 0 && { dt: "doc", fn, mime, nm: pref("v.n", "contacts") !== "none" ? myName() : "", ...(extra.fw && { fw: 1 }) }) });
+  addMsg(id, { i: uid(), o: 1, x: "📄 " + fn, t: Date.now(), mt: "doc", mid, fn, fs, mime, ...extra, ...(contacts()[id]?.dis && { exp: Date.now() + contacts()[id].dis * 1000 }) });
+}
+$("pdoc").onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f || !cur) return;
+  if (f.size > 700 * 1024) return toast("Files up to 700 KB for now");
+  const mime = f.type || "application/octet-stream", tmp = uid(), id = cur;
+  try {
+    const url = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(f); });
+    await mput("m:" + tmp, url.replace(/^data:[^;,]*/, "data:" + mime)); toast("Sending file…");
+    await sendDoc(id, tmp, f.name.slice(0, 80), f.size, mime); await mdel("m:" + tmp); if (cur === id) renderMsgs(); playSent();
+  } catch (er) { toast("Couldn't send: " + er.message); }
+};
+async function sendCard(id, card, extra = {}) {
+  await tx(id, { k: "cc", cid: card.id, ik: card.ik, nm: card.nm, ...(extra.fw && { fw: 1 }) });
+  addMsg(id, { i: uid(), o: 1, x: "👤 " + card.nm, t: Date.now(), mt: "card", card, ...extra, ...(contacts()[id]?.dis && { exp: Date.now() + contacts()[id].dis * 1000 }) });
+}
+function gotCard(f, p, gid) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(p.cid || "") || typeof p.ik !== "string" || p.ik.length > 64 || typeof p.nm !== "string") return;
+  if (!gid && !contacts()[f]) saveContact(f, { name: "BlinQ " + f.slice(0, 5), state: "pending" });
+  const c = contacts()[gid || f], nm = p.nm.slice(0, 30);
+  addMsg(gid || f, { i: uid(), o: 0, ...(gid && { u: f }), x: "👤 " + nm, t: Date.now(), mt: "card", card: { id: p.cid, ik: p.ik, nm }, ...(p.fw && { fw: 1 }), ...(c.dis && { exp: Date.now() + c.dis * 1000 }) });
+  if (!c.mute) playRecv(); bump(gid || f);
+}
+function ccPick() {
+  const list = Object.entries(contacts()).filter(([id, c]) => c.state === "ok" && id !== cur && peerIk(id)); if (!list.length) return toast("No contact to share yet");
+  const p = $("fw");
+  p.innerHTML = `<header><button id="fwx">✕</button><b>Share contact</b></header>${list.map(([id, c]) => `<div class="row" data-id="${id}">${avatar(c, c.name)}<div class="rt"><b>${esc(c.name)}</b></div></div>`).join("")}`; p.hidden = false;
+  p.onclick = async (e) => {
+    if (e.target.closest("#fwx")) { p.hidden = true; return; }
+    const r = e.target.closest(".row"); if (!r) return; p.hidden = true; const id = r.dataset.id;
+    try { await sendCard(cur, { id, ik: peerIk(id), nm: contacts()[id].name }); renderMsgs(); } catch (er) { toast("Couldn't send: " + er.message); }
+  };
+}
+const cardAction = (cid, ik, nm) => (contacts()[cid] ? openChat(cid) : addFromText(JSON.stringify({ v: 1, id: cid, ik, n: nm })));
+function jump(i) { const el = $("msgs").querySelector(`.b[data-i="${CSS.escape(i)}"]`); if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("hl"); setTimeout(() => el.classList.remove("hl"), 1300); } }
+$("msgs").addEventListener("click", (e) => {
+  if (Date.now() < noClick) return;
+  const b = e.target.closest(".b");
+  if (selMode) { if (b?.dataset.i) toggleSel(b.dataset.i); return; }
+  const q = e.target.closest(".q[data-j]"); if (q) return jump(q.dataset.j);
+  const a = e.target.closest(".lk"); if (a) { if (/^https?:\/\//i.test(a.dataset.u)) Browser.open({ url: a.dataset.u }); return; }
+  const vpb = e.target.closest(".vp"); if (vpb) return toggleVoice(vpb.closest(".vc")); if (e.target.closest(".vr")) return cycleRate();
+  const p = e.target.closest(".pic"); if (p) return openViewer(p.dataset.mid);
+  const d = e.target.closest(".doc"); if (d) return shareBlob(d.dataset.mid, d.dataset.fn);
+  const c = e.target.closest(".addc"); if (c) cardAction(c.dataset.cid, c.dataset.ik, c.dataset.nm);
+});
+
+// ---- v0.11.0: voice messages (16 kHz IMA ADPCM, plays everywhere via WebAudio) ----
+const STEP = [7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,24623,27086,29794,32767];
+const IDX = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
+function adpcmEnc(pcm) {
+  let pred = 0, idx = 0, o = 3, hi = false, byte = 0; const out = new Uint8Array(Math.ceil(pcm.length / 2) + 4);
+  out[0] = 0; out[1] = 0; out[2] = 0;
+  for (let i = 0; i < pcm.length; i++) {
+    let step = STEP[idx], diff = pcm[i] - pred, code = 0;
+    if (diff < 0) { code = 8; diff = -diff; }
+    let vpd = step >> 3;
+    if (diff >= step) { code |= 4; diff -= step; vpd += step; }
+    step >>= 1; if (diff >= step) { code |= 2; diff -= step; vpd += step; }
+    step >>= 1; if (diff >= step) { code |= 1; vpd += step; }
+    pred += code & 8 ? -vpd : vpd; pred = Math.max(-32768, Math.min(32767, pred)); idx = Math.max(0, Math.min(88, idx + IDX[code]));
+    if (!hi) { byte = code; hi = true; } else { out[o++] = byte | (code << 4); hi = false; }
+  }
+  if (hi) out[o++] = byte;
+  return out.subarray(0, o);
+}
+function adpcmDec(buf, n) {
+  let pred = ((buf[0] | (buf[1] << 8)) << 16) >> 16, idx = Math.min(88, buf[2]), o = 0; const out = new Float32Array(n);
+  for (let i = 3; i < buf.length && o < n; i++) for (let k = 0; k < 2 && o < n; k++) {
+    const code = k ? buf[i] >> 4 : buf[i] & 15, step = STEP[idx]; let vpd = step >> 3;
+    if (code & 4) vpd += step; if (code & 2) vpd += step >> 1; if (code & 1) vpd += step >> 2;
+    pred += code & 8 ? -vpd : vpd; pred = Math.max(-32768, Math.min(32767, pred)); idx = Math.max(0, Math.min(88, idx + IDX[code])); out[o++] = pred / 32768;
+  }
+  return out;
+}
+function resample16k(x, rate) {
+  const ratio = rate / 16000, n = Math.floor(x.length / ratio), out = new Int16Array(n);
+  for (let i = 0; i < n; i++) { const a = Math.floor(i * ratio), b = Math.max(a + 1, Math.floor((i + 1) * ratio)); let s = 0; for (let k = a; k < b && k < x.length; k++) s += x[k]; out[i] = Math.max(-32768, Math.min(32767, (s / (b - a)) * 32767)); }
+  return out;
+}
+function waveform(pcm) {
+  const out = []; let mx = 1;
+  for (let b = 0; b < 32; b++) { const a = Math.floor((b * pcm.length) / 32), z = Math.floor(((b + 1) * pcm.length) / 32); let s = 0; for (let i = a; i < z; i += 4) s += Math.abs(pcm[i]); const v = s / Math.max(1, (z - a) / 4); out.push(v); mx = Math.max(mx, v); }
+  return out.map((v) => Math.round((v / mx) * 20));
+}
+const mmss = (s) => Math.floor(s / 60) + ":" + String(Math.round(s % 60)).padStart(2, "0");
+const voiceBody = (m) => `<div class="vc" data-mid="${m.mid}" data-dur="${m.dur || 0}" data-ns="${m.ns || 0}"><button class="vp">${ic("play", 22)}</button><div class="wfm">${(m.wf && m.wf.length ? m.wf : Array(32).fill(6)).map((h) => `<i style="height:${3 + h * 1.4}px"></i>`).join("")}</div><button class="vr">1×</button><small class="vt">${mmss(m.dur || 0)}</small></div>`;
+
+let rec = null, rg = null, rtimer = null, rint = null, vrate = 1, vp = null;
+const recDur = () => (rec ? (rec.chunks.length * 4096) / rec.ctx.sampleRate : 0);
+function recUI(on) {
+  clearInterval(rint); $("rcb").hidden = !on; if (!on || !rec) return;
+  $("rcb").classList.toggle("lkd", rec.locked); $("rch").hidden = rec.locked; $("rcl").hidden = !rec.locked; $("rcp").innerHTML = ic(rec.paused ? "mic" : "pause", 22);
+  rint = setInterval(() => ($("rct").textContent = mmss(recDur())), 150);
+}
+async function recStart(g) {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    if (rg !== g) { stream.getTracks().forEach((t) => t.stop()); return; }
+    const ctx = new (window.AudioContext || window.webkitAudioContext)(); await ctx.resume?.();
+    const src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain(); mute.gain.value = 0;
+    const r = { stream, ctx, src, proc, chunks: [], paused: false, locked: false };
+    proc.onaudioprocess = (ev) => { if (r.paused || rec !== r) return; r.chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0))); if ((r.chunks.length * 4096) / ctx.sampleRate > 75) recFinish(true); };
+    src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+    rec = r; navigator.vibrate?.(20); recUI(true);
+  } catch (er) { toast("Microphone unavailable (" + (er.name || er.message) + ")"); }
+}
+function recStop() { if (!rec) return null; const r = rec; rec = null; try { r.proc.disconnect(); r.src.disconnect(); r.stream.getTracks().forEach((t) => t.stop()); r.ctx.close(); } catch {} recUI(false); return r; }
+async function sendVoice(id, b64, ns, dur, wf, extra = {}) {
+  const total = Math.ceil(b64.length / CHUNK), mid = uid() + uid();
+  await mput("m:" + mid, "data:audio/x-adpcm;base64," + b64);
+  for (let q = 0; q < total; q++) await tx(id, { k: "mc", i: mid, q, c: total, d: b64.slice(q * CHUNK, (q + 1) * CHUNK), ...(q === 0 && { dt: "voice", dur, ns, wf, nm: pref("v.n", "contacts") !== "none" ? myName() : "", ...(extra.fw && { fw: 1 }) }) });
+  addMsg(id, { i: uid(), o: 1, x: "🎤 Voice message", t: Date.now(), mt: "voice", mid, dur, ns, wf, ...extra, ...(contacts()[id]?.dis && { exp: Date.now() + contacts()[id].dis * 1000 }) });
+}
+async function recFinish(send) {
+  const r = recStop(); if (!r || !send) return;
+  const total = r.chunks.reduce((n, c) => n + c.length, 0), dur = total / r.ctx.sampleRate;
+  if (dur < 0.7) return toast("Too short. Hold the mic and speak.");
+  const f = new Float32Array(total); let o = 0; for (const c of r.chunks) { f.set(c, o); o += c.length; }
+  let pk = 0; for (let i = 0; i < f.length; i += 16) pk = Math.max(pk, Math.abs(f[i]));
+  const gain = pk > 0.01 ? Math.min(3, 0.85 / pk) : 1; if (gain > 1.05) for (let i = 0; i < f.length; i++) f[i] *= gain;
+  const pcm = resample16k(f, r.ctx.sampleRate), bytes = adpcmEnc(pcm), wf = waveform(pcm), id = cur;
+  let bin = ""; for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  toast("Sending voice message…");
+  try { await sendVoice(id, btoa(bin), pcm.length, Math.round(dur), wf); if (cur === id) { fresh = false; renderMsgs(); $("msgs").scrollTop = 1e9; } playSent(); } catch (er) { toast("Couldn't send: " + er.message); }
+}
+$("rcd").innerHTML = ic("trash", 22); $("rcs").innerHTML = ic("send", 22);
+$("rcd").onclick = () => recFinish(false); $("rcs").onclick = () => recFinish(true);
+$("rcp").onclick = () => { if (rec) { rec.paused = !rec.paused; recUI(true); } };
+$("snd").oncontextmenu = (e) => e.preventDefault();
+$("snd").addEventListener("pointerdown", (e) => {
+  if ($("inp").value.trim()) return;
+  const g = { x: e.clientX, y: e.clientY, started: false }; rg = g;
+  rtimer = setTimeout(() => { g.started = true; recStart(g); }, 220);
+});
+$("snd").addEventListener("pointermove", (e) => {
+  if (!rg?.started || !rec || rec.locked) return;
+  const dx = e.clientX - rg.x, dy = e.clientY - rg.y;
+  if (dx < -90) { recFinish(false); rg = null; } else if (dy < -70) { rec.locked = true; recUI(true); }
+});
+const rEnd = () => { clearTimeout(rtimer); if (!rg) return; const g = rg; rg = null; if (!g.started) return toast("Hold the mic to record, release to send"); if (!rec) return toast("Hold a little longer to record"); if (!rec.locked) recFinish(true); };
+$("snd").addEventListener("pointerup", rEnd);
+$("snd").addEventListener("pointercancel", () => { clearTimeout(rtimer); if (rg?.started && rec && !rec.locked) recFinish(false); rg = null; });
+document.addEventListener("visibilitychange", () => { if (document.hidden && rec) recFinish(false); });
+
+async function loadVoice(mid, ns) {
+  const u = await mget("m:" + mid); if (!u) return null;
+  const bytes = Uint8Array.from(atob(u.split(",")[1]), (c) => c.charCodeAt(0)), n = Math.min(ns || (bytes.length - 3) * 2, (bytes.length - 3) * 2), f = adpcmDec(bytes, n), b = audio().createBuffer(1, f.length, 16000);
+  b.copyToChannel(f, 0); return b;
+}
+async function toggleVoice(vc) {
+  const mid = vc.dataset.mid; await audio().resume?.();
+  if (vp && vp.mid === mid) { if (vp.playing) pauseVoice(); else playFrom(vp.off); return; }
+  stopVoice(); const buf = await loadVoice(mid, +vc.dataset.ns); if (!buf) return toast("Voice message not found");
+  vp = { mid, buf, off: 0, playing: false }; playFrom(0);
+}
+function playFrom(off) {
+  const c = audio(), s = c.createBufferSource(); s.buffer = vp.buf; s.playbackRate.value = vrate; s.connect(c.destination);
+  vp.src = s; vp.t0 = c.currentTime; vp.off = off; vp.rate = vrate; vp.playing = true; s.start(0, off);
+  s.onended = () => { if (vp && vp.src === s && vp.playing) { vp.off = 0; vp.playing = false; paintV(); } };
+  tickV();
+}
+function pauseVoice() { vp.off += (audio().currentTime - vp.t0) * vp.rate; vp.playing = false; try { vp.src.onended = null; vp.src.stop(); } catch {} paintV(); }
+function stopVoice() { if (vp) { try { vp.src.onended = null; vp.src.stop(); } catch {} vp = null; paintV(); } }
+function cycleRate() { vrate = vrate === 1 ? 1.5 : vrate === 1.5 ? 2 : 1; if (vp?.playing) { pauseVoice(); playFrom(vp.off); } paintV(); }
+function paintV() {
+  document.querySelectorAll(".vc").forEach((el) => {
+    const on = vp && vp.mid === el.dataset.mid, dur = +el.dataset.dur || 0;
+    const pos = on ? (vp.playing ? vp.off + (audio().currentTime - vp.t0) * vp.rate : vp.off) : 0, frac = on && vp.buf.duration ? Math.min(1, pos / vp.buf.duration) : 0;
+    el.querySelector(".vp").innerHTML = ic(on && vp.playing ? "pause" : "play", 22);
+    el.querySelectorAll(".wfm i").forEach((b, i, all) => b.classList.toggle("on", i < frac * all.length));
+    el.querySelector(".vt").textContent = mmss(on && pos > 0 ? pos : dur); el.querySelector(".vr").textContent = vrate + "×";
+  });
+}
+function tickV() { paintV(); if (vp?.playing) requestAnimationFrame(tickV); }
+
+// ---- v0.12.0: groups and broadcast lists (client-side fan-out, no server state) ----
+const MAXG = 10, isG = (id) => id.length === 17 && id[0] === "g", isB = (id) => id.length === 17 && id[0] === "b";
+const hue = (s) => `hsl(${[...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7)} 65% 68%)`;
+const nameOf = (id) => contacts()[id]?.name || "Someone";
+const memName = (c, id) => (id === me.id ? "You" : contacts()[id]?.name || c.mem?.find((x) => x.id === id)?.n || "BlinQ " + id.slice(0, 5));
+const sys = (x) => ({ i: uid(), o: 0, s: 1, x, t: Date.now() });
+const groupSub = (c) => (c.left ? "You left this group" : c.mem.map((x) => memName(c, x.id)).join(", "));
+const cleanMem = (a) => a.filter((x) => x && /^[A-Za-z0-9_-]{43}$/.test(x.id || "")).slice(0, MAXG + 2).map((x) => ({ id: x.id, ik: String(x.ik || "").slice(0, 64), n: String(x.n || "").slice(0, 30) }));
+async function ensureSession(id, ik) {
+  if (peerIk(id)) return;
+  const r = await fetch(`${RELAY}/prekeys/${id}`); if (!r.ok) throw new Error("member has not been online yet");
+  const bundle = JSON.parse(await r.text()); if (!ik || bundle.ik !== ik) throw new Error("key mismatch");
+  await run(() => startSession(id, bundle));
+}
+async function gtx(gid, obj) {
+  const c = contacts()[gid]; if (!c) throw new Error("Group not found");
+  const targets = c.mem.filter((x) => x.id !== me.id), body = c.g ? { ...obj, g: gid } : obj; let ok = 0, bad = 0;
+  for (const x of targets) { try { if (c.g) await ensureSession(x.id, x.ik); await tx1(x.id, body); ok++; } catch { bad++; } }
+  if (!ok && targets.length) throw new Error("Couldn't reach anyone");
+  if (bad) toast(`Not delivered to ${bad} of ${targets.length}`);
+}
+const tx = (id, obj) => (isG(id) || isB(id) ? gtx(id, obj) : tx1(id, obj));
+async function pushState(gid, extra = []) {
+  const c = contacts()[gid], st = { k: "gu", g: gid, nm: c.name, mem: c.mem, adm: c.adm, ver: c.ver };
+  for (const id of [...c.mem.map((x) => x.id), ...extra]) { if (id === me.id) continue; try { await ensureSession(id, c.mem.find((x) => x.id === id)?.ik); await tx1(id, st); } catch {} }
+}
+function gotGu(f, p, c) {
+  const gid = p.g; if (!isG(gid) || !Array.isArray(p.mem)) return;
+  const mem = cleanMem(p.mem), adm = (Array.isArray(p.adm) ? p.adm : []).filter((x) => mem.some((y) => y.id === x)).slice(0, 3), nm = String(p.nm || "Group").slice(0, 40), ver = p.ver | 0, g = contacts()[gid];
+  if (!g) {
+    if (c?.state !== "ok" || !mem.some((x) => x.id === me.id) || !adm.includes(f)) return;
+    saveContact(gid, { name: nm, state: "ok", g: 1, mem, adm, ver }); addMsg(gid, sys(`${nameOf(f)} added you to “${nm}”`)); playRecv(); bump(gid); return;
+  }
+  if (!g.adm.includes(f) || ver <= (g.ver || 0)) return;
+  if (!mem.some((x) => x.id === me.id)) { saveContact(gid, { left: 1, ver }); addMsg(gid, sys("You were removed from this group")); return; }
+  const added = mem.filter((x) => !g.mem.some((y) => y.id === x.id)), gone = g.mem.filter((x) => !mem.some((y) => y.id === x.id));
+  saveContact(gid, { name: nm, mem, adm, ver });
+  if (nm !== g.name) addMsg(gid, sys(`${nameOf(f)} renamed the group to “${nm}”`));
+  added.forEach((x) => addMsg(gid, sys(`${x.id === me.id ? "You were" : (x.n || "Someone") + " was"} added`)));
+  gone.forEach((x) => addMsg(gid, sys(`${memName(g, x.id)} was removed`)));
+}
+async function gotGroup(f, p, k, c) {
+  if (k === "gu") gotGu(f, p, c);
+  else {
+    const gid = p.g, g = contacts()[gid]; if (!g || !g.g || g.left || !g.mem.some((x) => x.id === f)) return;
+    const pk = peerIk(f), mi = g.mem.find((x) => x.id === f)?.ik; if (pk && mi && pk !== mi) return;
+    if (k === "gl") { saveContact(gid, { mem: g.mem.filter((x) => x.id !== f) }); addMsg(gid, sys(`${memName(g, f)} left`)); }
+    else if (k === "m") { addMsg(gid, { i: p.i || uid(), o: 0, u: f, x: String(p.x), t: Date.now(), ...(p.r && { r: { i: p.r.i, x: String(p.r.x) } }), ...(p.fw && { fw: 1 }) }); if (!g.mute) playRecv(); bump(gid); }
+    else if (k === "re") patchMsg(gid, p.i, (x) => (x.re = { ...x.re, [f]: String(p.e).slice(0, 8) }));
+    else if (k === "del") patchMsg(gid, p.i, (x) => { if (x.u === f) { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: GONE, d: 1, re: {} }); } });
+    else if (k === "mc") await gotChunk(f, p, gid);
+    else if (k === "cc") gotCard(f, p, gid);
+  }
+  const t = p.g; cur === t ? renderMsgs() : $("list").hidden || renderList(); if (!$("grp").hidden) renderGroupsTab("g");
+}
+function renderGroupsTab(kind = "g") {
+  const id = kind === "g" ? "grp" : "bro", name = kind === "g" ? "Groups" : "Broadcasts";
+  const items = Object.entries(contacts()).filter(([, c]) => (kind === "g" ? c.g : c.b)).sort((a, b) => (chat(b[0]).at(-1)?.t || 0) - (chat(a[0]).at(-1)?.t || 0));
+  $(id).innerHTML = `<div class="top"><span></span><button class="cb pr" id="${id}-new">${ic("plus")}</button></div><h1>${name}</h1><div class="grows" id="${id}-rows"></div>`;
+  $(`${id}-rows`).innerHTML = items.length ? items.map(([gid, c]) => { const m = chat(gid).at(-1); return `<div class="row" data-id="${gid}">${avatar(c, c.name)}<div class="rt"><div class="rn"><b>${esc(c.name)}</b><small>${m ? fmt(m.t) : ""}</small></div><small>${c.v ? "" : ""}${esc(m ? m.x : kind === "g" ? c.mem.length + " members" : c.mem.length + " recipients")}</small></div></div>`; }).join("") : `<p class="empty">No ${kind === "g" ? "groups" : "broadcast lists"} yet. Tap + to create one.</p>`;
+  document.querySelectorAll(`#${id}-rows .row`).forEach((r) => (r.onclick = () => openChat(r.dataset.id)));
+  $(`${id}-new`).onclick = () => newGroupPanel(kind);
+}
+function newGroupPanel(kind, gid) {
+  const have = gid ? contacts()[gid].mem.map((x) => x.id) : [];
+  const list = Object.entries(contacts()).filter(([id, c]) => !c.g && !c.b && c.state === "ok" && peerIk(id) && !have.includes(id));
+  if (!list.length) return toast(gid ? "No more contacts to add" : "Add some contacts first");
+  const sel = new Set(), p = $("fw"), room = MAXG - (gid ? have.length : 1);
+  p.innerHTML = `<header><button id="fwx">✕</button><b>${gid ? "Add " + (kind === "g" ? "members" : "recipients") : kind === "g" ? "New group" : "New broadcast list"}</b><button id="fwgo" disabled>${gid ? "Add" : "Create"}</button></header>${gid ? "" : `<div style="padding:8px 16px"><input id="gnm" style="width:100%" maxlength="40" placeholder="${kind === "g" ? "Group name" : "List name (optional)"}"></div>`}<small style="padding:0 16px">Select up to ${room} contacts</small><div id="gl"></div>`;
+  const draw = () => { $("gl").innerHTML = list.map(([id, c]) => `<div class="row${sel.has(id) ? " on" : ""}" data-id="${id}">${avatar(c, c.name)}<div class="rt"><b>${esc(c.name)}</b></div>${sel.has(id) ? ic("check", 20) : ""}</div>`).join(""); $("fwgo").disabled = !sel.size; };
+  draw(); p.hidden = false;
+  p.onclick = (e) => {
+    if (e.target.closest("#fwx")) { p.hidden = true; return; }
+    if (e.target.closest("#fwgo")) { const nm = gid ? "" : $("gnm").value.trim(); if (!gid && kind === "g" && !nm) return toast("Enter a group name"); p.hidden = true; gid ? addMembersTo(gid, [...sel]) : createGroup(kind, nm, [...sel]); return; }
+    const r = e.target.closest("#gl .row"); if (!r) return; const id = r.dataset.id;
+    sel.has(id) ? sel.delete(id) : sel.size < room ? sel.add(id) : toast(`Up to ${MAXG} members for now`); draw();
+  };
+}
+async function createGroup(kind, name, ids) {
+  const gid = kind + uid() + uid();
+  if (kind === "g") {
+    const mem = [{ id: me.id, ik: myIk(), n: myName() || "Me" }, ...ids.map((id) => ({ id, ik: peerIk(id), n: contacts()[id].name }))];
+    saveContact(gid, { name, state: "ok", g: 1, mem, adm: [me.id], ver: 1 }); addMsg(gid, sys(`You created group “${name}”`)); openChat(gid);
+    pushState(gid);
+  } else { saveContact(gid, { name: name || "Broadcast list", state: "ok", b: 1, mem: ids.map((id) => ({ id, n: contacts()[id].name })), ver: 1 }); openChat(gid); }
+}
+async function addMembersTo(gid, ids) {
+  const c = contacts()[gid], add = ids.map((id) => ({ id, ik: peerIk(id), n: contacts()[id].name }));
+  if (c.mem.length + add.length > MAXG) return toast(`Up to ${MAXG} members for now`);
+  saveContact(gid, { mem: [...c.mem, ...add], ver: (c.ver || 0) + 1 }); if (c.g) { addMsg(gid, sys(`You added ${add.map((x) => x.n).join(", ")}`)); pushState(gid); }
+  openGroupInfo(gid);
+}
+function removeMember(gid, id) {
+  const c = contacts()[gid], who = memName(c, id);
+  saveContact(gid, { mem: c.mem.filter((x) => x.id !== id), ver: (c.ver || 0) + 1 }); if (c.g) { addMsg(gid, sys(`You removed ${who}`)); pushState(gid, [id]); }
+  openGroupInfo(gid);
+}
+async function leaveGroup(gid) {
+  const c = contacts()[gid]; saveContact(gid, { left: 1 }); addMsg(gid, sys("You left")); 
+  for (const x of c.mem) { if (x.id === me.id) continue; try { await ensureSession(x.id, x.ik); await tx1(x.id, { k: "gl", g: gid }); } catch {} }
+  openGroupInfo(gid);
+}
+function deleteGroup(gid) { const all = contacts(); delete all[gid]; localStorage.setItem("blinq.d.c", JSON.stringify(all)); localStorage.removeItem("blinq.d.m." + gid); cur = null; show("list"); }
+function openGroupInfo(id) {
+  const c = contacts()[id], b = $("infob"); cur = id; const adm = c.b || (c.adm?.includes(me.id) && !c.left), word = c.g ? "members" : "recipients";
+  b.innerHTML = `<div class="prof">${avatar(c, c.name, 1)}<h2>${esc(c.name)}</h2><small>${c.g ? "Group" : "Broadcast list"} · ${c.mem.length} ${word}</small></div><div class="tiles"><button id="i-s">${ic("search")}<span>Search</span></button><button id="i-m">${ic("bell")}<span>${c.mute ? "Unmute" : "Mute"}</span></button></div>`;
+  card(b, [{ i: "image", l: "Media", v: String(chat(id).filter((m) => m.mt === "img" && !m.d).length), f: () => openPg("media") }, { i: "star", l: "Starred", v: String(chat(id).filter((m) => m.st).length), f: () => openPg("starred") }, { i: "palette", l: "Chat theme", f: () => wpMenu(id) }]);
+  card(b, c.mem.map((x) => ({ l: memName(c, x.id), v: c.adm?.includes(x.id) ? "Admin" : "", f: adm && x.id !== me.id ? () => sheet([["Remove", () => removeMember(id, x.id)]]) : undefined })));
+  card(b, [...(adm ? [{ l: "Add " + word, f: () => newGroupPanel(c.g ? "g" : "b", id) }, { l: "Rename", f: () => { const n = prompt("New name", c.name); if (n?.trim()) { saveContact(id, { name: n.trim().slice(0, 40), ver: (c.ver || 0) + 1 }); if (c.g) pushState(id); openGroupInfo(id); } } }] : []), { l: "Clear chat", f: () => confirm("Clear this chat?") && (chat(id).forEach((x) => x.mid && mdel("m:" + x.mid)), saveChat(id, []), openGroupInfo(id)) }]);
+  card(b, [...(c.g && !c.left ? [{ l: "Leave group", f: () => confirm("Leave this group?") && leaveGroup(id) }] : []), ...(c.left || c.b ? [{ l: "Delete " + (c.g ? "group" : "list"), f: () => confirm("Delete it from this phone?") && deleteGroup(id) }] : [])]);
+  $("i-s").onclick = () => { openChat(id); $("csq").hidden = false; $("csq").focus(); };
+  $("i-m").onclick = () => muteMenu(id, c);
+  show("info");
+}
 
 (async () => {
   applyTheme();
   me = await loadOrCreateIdentity(); await initSignal();
   $("myname").value = myName();
-  connect(me, onMsg, (s) => ($("st").textContent = tr(s)), (ws) => ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })));
+  connect(me, onMsg, (s) => ($("st").textContent = tr(s)), (ws) => { ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); });
   applyLang(); syncBar(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); lock();
 })();
