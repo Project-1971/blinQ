@@ -12,3 +12,7 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: relay
+          secrets: |
+            FCM_SA
+        env:
+          FCM_SA: ${{ secrets.FCM_SERVICE_ACCOUNT_JSON }}
