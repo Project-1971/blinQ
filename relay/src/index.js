@@ -25,6 +25,30 @@ async function verify(id, sigB64, msg) {
   return false;
 }
 
+const b64urlStr = (s) => b64u(new TextEncoder().encode(s));
+// Firebase (FCM HTTP v1) অ্যাক্সেস টোকেন: সার্ভিস-অ্যাকাউন্ট কী দিয়ে JWT সই করে নেওয়া, ক্যাশ রাখা
+async function fcmAccessToken(env, store) {
+  const hit = await store.get("fcmat"); if (hit && hit.exp > Date.now() + 60000) return hit.t;
+  const sa = JSON.parse(env.FCM_SA), now = Math.floor(Date.now() / 1000);
+  const head = b64urlStr(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const pay = b64urlStr(JSON.stringify({ iss: sa.client_email, scope: "https://www.googleapis.com/auth/firebase.messaging", aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600 }));
+  const der = Uint8Array.from(atob(sa.private_key.replace(/-----[A-Z ]+-----/g, "").replace(/\s+/g, "")), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const sig = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(head + "." + pay)));
+  const res = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=" + head + "." + pay + "." + b64u(sig) });
+  const j = await res.json(); if (!j.access_token) throw new Error("fcm auth failed");
+  await store.put("fcmat", { t: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 }); return j.access_token;
+}
+// মেসেজের কিছু না পাঠিয়ে শুধু "নতুন মেসেজ" সংকেত; প্রতি ৪৫ সেকেন্ডে সর্বোচ্চ একটা
+async function pushNotify(env, store) {
+  const tok = await store.get("push"); if (!tok) return;
+  if (Date.now() - ((await store.get("pushAt")) || 0) < 45000) return;
+  await store.put("pushAt", Date.now());
+  const sa = JSON.parse(env.FCM_SA), at = await fcmAccessToken(env, store);
+  const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, { method: "POST", headers: { authorization: "Bearer " + at, "content-type": "application/json" }, body: JSON.stringify({ message: { token: tok, notification: { title: "BlinQ", body: "New message" }, android: { priority: "HIGH", notification: { channel_id: "messages", tag: "blinq" } } } }) });
+  if (res.status === 404 || res.status === 400) { if (/UNREGISTERED|NOT_FOUND|INVALID_ARGUMENT/.test(await res.text())) await store.delete("push"); }
+}
+
 export default {
   async fetch(req, env) {
     if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
@@ -67,8 +91,13 @@ export class Mailbox extends DurableObject {
       sql.exec("DELETE FROM msgs WHERE ts < ?", Date.now() - TTL_MS);
       if (sql.exec("SELECT COUNT(*) AS n FROM msgs").one().n >= MAX_QUEUE) return new Response("mailbox full", { status: 429 });
       const mid = sql.exec("INSERT INTO msgs (ts, d) VALUES (?, ?) RETURNING id", Date.now(), d).one().id;
+      let live = false;
       for (const ws of this.ctx.getWebSockets()) {
-        if (ws.deserializeAttachment()?.authed) ws.send(JSON.stringify({ t: "msg", id: mid, d }));
+        if (ws.deserializeAttachment()?.authed) { ws.send(JSON.stringify({ t: "msg", id: mid, d })); live = true; }
+      }
+      if (this.env.FCM_SA) {
+        if (!live) this.ctx.waitUntil(pushNotify(this.env, this.ctx.storage).catch(() => {}));
+        else if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + 8000); // সংযোগ আছে মনে হলেও ৮ সেকেন্ডে ack না এলে পুশ
       }
       return new Response(null, { status: 202 });
     }
@@ -100,7 +129,13 @@ export class Mailbox extends DurableObject {
       for (const i of m.ids.slice(0, 100)) sql.exec("DELETE FROM msgs WHERE id = ?", Number(i)); // ডেলিভারির পর মুছে ফেলা
     } else if (m.t === "prekeys" && typeof m.b === "string" && m.b.length <= 16384) {
       await this.ctx.storage.put("prekeys", m.b);
+    } else if (m.t === "push" && typeof m.tok === "string" && m.tok.length <= 4096) {
+      if (m.tok) await this.ctx.storage.put("push", m.tok); else await this.ctx.storage.delete("push");
     }
+  }
+
+  async alarm() {
+    if (this.env.FCM_SA && this.ctx.storage.sql.exec("SELECT COUNT(*) AS n FROM msgs").one().n > 0) await pushNotify(this.env, this.ctx.storage).catch(() => {});
   }
 
   webSocketClose(ws) { try { ws.close(1000); } catch {} }

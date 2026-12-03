@@ -3,6 +3,7 @@ import "@fontsource/roboto/500.css";
 import "@fontsource/roboto/700.css";
 import { App } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
+import { PushNotifications } from "@capacitor/push-notifications";
 import { mput, mget, mdel, mkeys } from "./media.js";
 import pkg from "../package.json";
 import QRCode from "qrcode";
@@ -351,7 +352,7 @@ const PG = {
     { i: "bell", l: "Message sound", v: pref("snd", "1") === "1" ? "On" : "Off", f: () => { setPref("snd", pref("snd", "1") === "1" ? "0" : "1"); refreshPg(); } },
     { l: "Sound", v: TONE_NAMES[pref("tone", "chime")], f: () => sheet(Object.entries(TONE_NAMES).map(([k, n]) => [n, () => { setPref("tone", k); beep(TONES[k]); refreshPg(); }])) },
     { l: "Sent sound", v: pref("sndsent", "1") === "1" ? "On" : "Off", f: () => { setPref("sndsent", pref("sndsent", "1") === "1" ? "0" : "1"); refreshPg(); } },
-    { l: "Push notifications", v: "Coming soon" },
+    { l: "Push notifications", v: pushStatus(), f: pushToggle },
   ])],
   storage: [["Storage and data", "Storage and data"], (b) => {
     const ids = Object.keys(contacts());
@@ -1012,10 +1013,37 @@ function openGroupInfo(id) {
   show("info");
 }
 
+// ---- v0.13.0: push notifications (Android, Firebase) ----
+let pushTok = "", pushErr = "", wsRef = null, pushInit = false;
+const sendTok = () => { try { if (wsRef?.readyState === 1) wsRef.send(JSON.stringify({ t: "push", tok: pref("push", "1") === "1" ? pushTok : "" })); } catch {} };
+async function initPush() {
+  if (Capacitor.getPlatform() !== "android" || pref("push", "1") !== "1") return;
+  if (pushTok) return sendTok();
+  try {
+    if (!pushInit) {
+      pushInit = true;
+      PushNotifications.addListener("registration", (t) => { pushTok = t.value; pushErr = ""; sendTok(); });
+      PushNotifications.addListener("registrationError", (e) => { pushErr = String(e.error || "registration failed"); });
+      PushNotifications.addListener("pushNotificationReceived", () => {});
+      await PushNotifications.createChannel({ id: "messages", name: "Messages", importance: 5, visibility: 0, vibration: true, sound: "blinq_msg.wav" });
+    }
+    let st = (await PushNotifications.checkPermissions()).receive;
+    if (st.startsWith("prompt")) st = (await PushNotifications.requestPermissions()).receive;
+    if (st !== "granted") { pushErr = "notification permission " + st; return; }
+    await PushNotifications.register();
+  } catch (e) { pushErr = String(e.message || e); }
+}
+const pushStatus = () => (pref("push", "1") !== "1" ? "Off" : Capacitor.getPlatform() !== "android" ? "Android only" : pushTok ? "On" : pushErr ? "Problem" : "Starting…");
+function pushToggle() {
+  if (Capacitor.getPlatform() !== "android") return toast("Push notifications work on Android only");
+  const on = pref("push", "1") === "1"; if (on && !pushTok && pushErr) toast("Push problem: " + pushErr);
+  setPref("push", on ? "0" : "1"); if (!on) initPush(); sendTok(); refreshPg();
+}
+
 (async () => {
   applyTheme();
   me = await loadOrCreateIdentity(); await initSignal();
   $("myname").value = myName();
-  connect(me, onMsg, (s) => ($("st").textContent = tr(s)), (ws) => { ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); });
+  connect(me, onMsg, (s) => ($("st").textContent = tr(s)), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); });
   applyLang(); syncBar(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); lock();
 })();
