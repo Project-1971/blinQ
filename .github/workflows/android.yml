@@ -27,6 +27,7 @@ jobs:
       - name: App icon and splash
         run: |
           test -f assets/icon-only.png || { echo "assets/icon-only.png is missing: push the app/assets folder"; exit 1; }
+          cp assets/icon-only.png assets/icon.png
           npx @capacitor/assets generate --iconBackgroundColor '#4B3AA8' --iconBackgroundColorDark '#4B3AA8' --splashBackgroundColor '#180248' --splashBackgroundColorDark '#180248'
           find android/app/src/main/res -name 'ic_launcher*' -mmin -10 | head -5
           test -n "$(find android/app/src/main/res -name 'ic_launcher*' -mmin -10)" || { echo "Icon files were not generated"; exit 1; }
