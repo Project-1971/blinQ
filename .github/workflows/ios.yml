@@ -1,36 +1,82 @@
+
 name: iOS unsigned IPA
+
 on:
   workflow_dispatch: {}
+
 jobs:
   build:
-    runs-on: macos-15
-    defaults: { run: { working-directory: app } }
+    runs-on: macos-15-intel
+
+    defaults:
+      run:
+        working-directory: app
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
-        with: { node-version: 20 }
-      - run: npm install
-      - run: npm run build
-        env: { VITE_RELAY_URL: "${{ vars.RELAY_URL }}" }
-      - run: npx cap add ios
-      - name: Camera usage text
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build web app
+        run: npm run build
+        env:
+          VITE_RELAY_URL: "${{ vars.RELAY_URL }}"
+
+      - name: Add iOS platform
+        run: npx cap add ios
+
+      - name: Camera and privacy permissions
         run: |
           /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'Scan QR codes'" ios/App/App/Info.plist
           /usr/libexec/PlistBuddy -c "Add :NSFaceIDUsageDescription string 'Unlock BLINQ'" ios/App/App/Info.plist
           /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Record voice messages'" ios/App/App/Info.plist
-      - name: App icon and splash
+
+      - name: Generate app icon and splash screen
         run: |
-          test -f assets/icon-only.png || { echo "assets/icon-only.png is missing: push the app/assets folder"; exit 1; }
-          cp assets/icon-only.png assets/icon.png
-          npx @capacitor/assets generate --iconBackgroundColor '#4B3AA8' --iconBackgroundColorDark '#4B3AA8' --splashBackgroundColor '#180248' --splashBackgroundColorDark '#180248'
-          test -n "$(find ios/App/App/Assets.xcassets -type f -mmin -10)" || { echo "Icon files were not generated"; exit 1; }
-      - run: npx cap sync ios
+          test -f assets/icon-only.png || { echo "ERROR: icon-only.png missing"; exit 1; }
+          test -f assets/splash.png || { echo "ERROR: splash.png missing"; exit 1; }
+          test -f assets/splash-dark.png || { echo "ERROR: splash-dark.png missing"; exit 1; }
+
+          npx @capacitor/assets generate \
+            --iconBackgroundColor '#4B3AA8' \
+            --iconBackgroundColorDark '#4B3AA8' \
+            --splashBackgroundColor '#180248' \
+            --splashBackgroundColorDark '#180248'
+
+          test -d ios/App/App/Assets.xcassets/Splash.imageset || {
+            echo "ERROR: iOS Splash.imageset was not generated"
+            find ios/App/App/Assets.xcassets -maxdepth 2 -type d
+            exit 1
+          }
+
+      - name: Sync iOS
+        run: npx cap sync ios
+
       - name: Build unsigned IPA
         working-directory: app/ios/App
         run: |
-          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos \
-            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-          mkdir Payload && cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+
           zip -qr BlinQ-unsigned.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with: { name: mess-ios-ipa, path: app/ios/App/BlinQ-unsigned.ipa }
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: mess-ios-ipa
+          path: app/ios/App/BlinQ-unsigned.ipa
