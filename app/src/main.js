@@ -692,7 +692,29 @@ PG.wp = [["Chat theme", "Chat theme"], (b) => {
 }];
 PG.media = [["Media", "Media"], (b) => { const l = chat(cur).filter((m) => m.mt === "img" && !m.d); b.innerHTML = l.length ? `<div class="mgrid">${l.map((m) => `<div class="pic sq" data-mid="${esc(m.mid)}"></div>`).join("")}</div>` : '<p class="empty">No media</p>'; hydrate(b); b.onclick = (e) => { const p = e.target.closest(".pic"); if (p) openViewer(p.dataset.mid); }; }];
 
-function bump(f) { if (cur !== f || curView !== "chat" || document.hidden) { const c = contacts()[f]; saveContact(f, { ur: (c.ur || 0) + 1, uf: c.uf || Date.now() }); } }
+function bump(f) { if (cur !== f || curView !== "chat" || document.hidden) { const c = contacts()[f]; saveContact(f, { ur: (c.ur || 0) + 1, uf: c.uf || Date.now() }); banner(f); } }
+
+// In-app banner for a message in a chat that is not on screen
+let bnTimer, bnY = null;
+const hideBanner = () => { clearTimeout(bnTimer); $("bn").hidden = true; };
+function banner(id) {
+  const c = contacts()[id], m = chat(id).at(-1);
+  if (!c || !m || c.mute || document.hidden || !$("lock").hidden) return;
+  const b = $("bn");
+  b.innerHTML = `${avatar(c, c.name)}<div class="rt"><b></b><small></small></div>`;
+  b.querySelector("b").textContent = c.name;
+  b.querySelector("small").textContent = (c.g && m.u ? memName(c, m.u) + ": " : "") + String(m.x).slice(0, 120);
+  b.dataset.id = id; b.hidden = false;
+  clearTimeout(bnTimer); bnTimer = setTimeout(hideBanner, 4000);
+}
+$("bn").addEventListener("pointerdown", (e) => (bnY = e.clientY));
+$("bn").addEventListener("pointermove", (e) => { if (bnY !== null && e.clientY - bnY < -20) { bnY = null; hideBanner(); } });
+$("bn").addEventListener("click", () => {
+  const id = $("bn").dataset.id; hideBanner();
+  if (rec || !contacts()[id]) return;
+  for (const x of ["mm", "emp", "att", "fw", "pv", "vw", "sheet"]) $(x).hidden = true;
+  stopCam(); openChat(id);
+});
 document.addEventListener("visibilitychange", () => { if (!document.hidden && curView === "chat" && cur) saveContact(cur, { ur: 0, uf: 0 }); });
 let lf = "all";
 $("chips").onclick = (e) => { const b = e.target.closest("button"); if (b) { lf = b.dataset.f; renderList(); } };
@@ -1023,6 +1045,8 @@ function openGroupInfo(id) {
 
 // ---- v0.13.0: push notifications (Android, Firebase) ----
 let pushTok = "", pushErr = "", wsRef = null, pushInit = false;
+const sendBg = () => { try { if (wsRef?.readyState === 1) wsRef.send(JSON.stringify({ t: "bg", v: document.hidden })); } catch {} };
+document.addEventListener("visibilitychange", sendBg);
 const sendTok = () => { try { if (wsRef?.readyState === 1) wsRef.send(JSON.stringify({ t: "push", tok: pref("push", "1") === "1" ? pushTok : "" })); } catch {} };
 async function initPush() {
   if (Capacitor.getPlatform() !== "android" || pref("push", "1") !== "1") return;
@@ -1052,6 +1076,6 @@ function pushToggle() {
   applyTheme();
   me = await loadOrCreateIdentity(); await initSignal();
   $("myname").value = myName();
-  connect(me, onMsg, (s) => ($("st").textContent = tr(s)), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); });
+  connect(me, onMsg, (s) => ($("st").textContent = tr(s)), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); });
   applyLang(); syncBar(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); lock();
 })();
