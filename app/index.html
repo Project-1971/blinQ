@@ -117,7 +117,11 @@ footer #snd{touch-action:none;-webkit-user-select:none;user-select:none}
 @keyframes spl{to{opacity:0;visibility:hidden}}
 #bn{position:fixed;left:8px;right:8px;top:calc(8px + max(var(--sat,0px),env(safe-area-inset-top,0px)));z-index:11;display:flex;align-items:center;gap:12px;padding:10px 12px;background:var(--hd);border-radius:14px;box-shadow:0 4px 16px #0008;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer}
 #bn small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#bn .av{width:40px;height:40px}
+#ob{position:fixed;inset:0;z-index:8;background:var(--bg);overflow:auto}
+.obw{display:flex;flex-direction:column;gap:12px;max-width:420px;margin:0 auto;padding:calc(24px + max(var(--sat,0px),env(safe-area-inset-top,0px))) 20px calc(24px + max(var(--sab,0px),env(safe-area-inset-bottom,0px)))}
+.obw .obc{display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--hd);color:var(--tx);padding:16px}.obw .obc span,.obw p,.obw small{color:var(--mu)}.obw .alt{background:var(--hd);color:var(--tx)}.obw label{display:flex;gap:8px;align-items:center}
 </style></head><body>
+<div id="ob" hidden></div>
 <div id="bn" hidden></div>
 <div id="splash"><img src="./assets/splash.png" alt=""></div>
 <div id="list" class="tab"><div class="top"><button class="cb" id="dotsb"></button><span id="st"></span><button class="cb" id="scanb"></button><button class="cb pr" id="addb"></button></div>
