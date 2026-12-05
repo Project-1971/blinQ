@@ -1,6 +1,6 @@
 // Username accounts. The server only sees login proofs and data encrypted on the phone.
 const USER = /^[a-z0-9_]{3,20}$/, ID = /^[A-Za-z0-9_-]{43}$/, B64 = /^[A-Za-z0-9+/=]+$/;
-const MAX_VAULT = 200 * 1024;
+const MAX_VAULT = 200 * 1024, MAX_SYNC = 1024 * 1024;
 const text = (s) => new TextEncoder().encode(s);
 const hex = async (s) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", text(s)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 const b64 = (s, max) => typeof s === "string" && s.length > 0 && s.length <= max && B64.test(s);
@@ -19,7 +19,7 @@ async function allow(db, key, max, ms) {
   const r = await db.prepare("INSERT INTO attempts (k, n, reset) VALUES (?, 1, ?) ON CONFLICT(k) DO UPDATE SET n = n + 1 RETURNING n").bind(key, now + ms).first();
   return r.n <= max;
 }
-const LIMITS = { prelogin: 30, register: 5, login: 10, recover: 10, password: 10, delete: 5 };
+const LIMITS = { prelogin: 30, register: 5, login: 10, recover: 10, password: 10, delete: 5, pull: 200, push: 200 };
 
 // Owner actions carry a signature made with the account's identity key.
 async function signed(body, action, verify) {
@@ -31,7 +31,7 @@ async function signed(body, action, verify) {
 export async function accounts(req, env, action, verify) {
   if (req.method !== "POST" || !LIMITS[action]) return err(404, "not found");
   const db = env.DB; if (!db) return err(503, "Accounts are not set up on the server");
-  const raw = await req.text(); if (raw.length > MAX_VAULT + 4096) return err(413, "Too large");
+  const raw = await req.text(); if (raw.length > (action === "push" ? MAX_SYNC + 8192 : MAX_VAULT + 4096)) return err(413, "Too large");
   let body; try { body = JSON.parse(raw); } catch { return err(400, "Bad request"); }
   const salted = await pepper(db);
   const ip = await hex(salted + (req.headers.get("cf-connecting-ip") || "?"));
@@ -70,6 +70,18 @@ export async function accounts(req, env, action, verify) {
 
   const row = await db.prepare("SELECT username, updated FROM accounts WHERE user_id = ?").bind(p.userId).first();
   if (!row) return err(404, "No account for this ID");
+  if (action === "pull") {
+    const s = await db.prepare("SELECT version, data FROM sync WHERE user_id = ?").bind(p.userId).first();
+    return reply(200, { version: s?.version || 0, data: s?.data || null });
+  }
+  if (action === "push") {
+    if (!b64(p.data, MAX_SYNC) || !Number.isInteger(p.base) || p.base < 0) return err(400, "Bad request");
+    // Compare-and-swap on the version, so an out-of-date phone cannot overwrite newer data.
+    const done = p.base === 0
+      ? await db.prepare("INSERT INTO sync (user_id, version, data) VALUES (?, 1, ?) ON CONFLICT(user_id) DO NOTHING RETURNING version").bind(p.userId, p.data).first()
+      : await db.prepare("UPDATE sync SET version = version + 1, data = ? WHERE user_id = ? AND version = ? RETURNING version").bind(p.data, p.userId, p.base).first();
+    return done ? reply(200, { version: done.version }) : err(409, "Changed elsewhere");
+  }
   if (p.ts <= row.updated) return err(409, "Old request");
   if (action === "password") {
     if (!b64(p.salt, 64) || !b64(p.proof, 64) || !b64(p.wrapPw, 200)) return err(400, "Bad request");
@@ -79,6 +91,7 @@ export async function accounts(req, env, action, verify) {
   const days = Number(env.USERNAME_COOLING_DAYS ?? 30);
   await db.prepare("INSERT OR REPLACE INTO released (username, until) VALUES (?, ?)").bind(row.username, Date.now() + days * 86400000).run();
   await db.prepare("DELETE FROM accounts WHERE user_id = ?").bind(p.userId).run();
+  await db.prepare("DELETE FROM sync WHERE user_id = ?").bind(p.userId).run();
   if (env.MAILBOX) await env.MAILBOX.get(env.MAILBOX.idFromName(p.userId)).fetch("https://mailbox/purge", { method: "POST", headers: { "x-route": "purge" } });
   return reply(200, {});
 }
