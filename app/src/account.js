@@ -4,7 +4,8 @@ import { Filesystem, Directory } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
 import { seal, unseal, collect, apply } from "./backup.js";
 import { pref, setPref, setMyName } from "./data.js";
-import { register, login, recover, changePassword, deleteAccount, newRecoveryKey } from "./cloud.js";
+import { register, login, recover, changePassword, deleteAccount, newRecoveryKey, unlockSync } from "./cloud.js";
+import { syncNow, forgetSync } from "./sync.js";
 
 const $ = (i) => document.getElementById(i);
 let onBack = null;
@@ -87,15 +88,20 @@ export function signupScreen(me, done) {
     $("go").onclick = act(async () => {
       if (!$("ok").checked) throw new Error("Write the key down first");
       setPref("user", await register(me, u, p, key));
+      syncNow(me).catch(() => {}); // retried in the background if it fails
       leave(true);
     });
   });
 }
 
 function signInScreen(back, done) {
-  screen(`<h2>Sign in</h2>${userField}${passField("p1", "Password")}<small>Use one phone only. Remove BlinQ from the old phone. Contacts are not synced yet.</small>
+  screen(`<h2>Sign in</h2>${userField}${passField("p1", "Password")}<small>Use one phone only. Remove BlinQ from the old phone. Contacts, groups and settings come back. Old chats do not.</small>
 <button id="go">Sign in</button><button id="fg" class="alt">Forgot password</button><button id="obx" class="alt">Back</button><small id="oberr"></small>`, back);
-  const finish = async (data, u) => { await apply(data); setPref("user", u); close(); done(); };
+  const finish = async (r, u) => {
+    await apply(r.data); r.keep(); setPref("user", u);
+    await syncNow(r.me, "signin"); // on failure the error shows and Sign in can be tapped again
+    close(); done();
+  };
   $("go").onclick = act(async () => { const u = name(); await finish(await login(u, $("p1").value), u); });
   $("fg").onclick = () => {
     screen(`<h2>Use recovery key</h2>${userField}<input id="rk" placeholder="Recovery key" autocapitalize="characters" autocorrect="off">${passField("p1", "New password (8+ characters)")}${passField("p2", "Type it again")}
@@ -117,8 +123,15 @@ export function deleteScreen(me, done) {
 <button id="go">Delete account</button><button id="obx" class="alt">Cancel</button><small id="oberr"></small>`, leave);
   $("go").onclick = act(async () => {
     if (name() !== username()) throw new Error("The username does not match");
-    await deleteAccount(me); setPref("user", ""); setPref("acct", "private"); leave();
+    await deleteAccount(me); forgetSync(); setPref("user", ""); setPref("acct", "private"); leave();
   });
+}
+
+export function syncScreen(me, done) {
+  const leave = () => { close(); done?.(); };
+  screen(`<h2>Contact sync</h2><p>Keeps an encrypted copy of contacts, groups, broadcast lists, block list and settings on the server. Messages are never included.</p>${passField("p1", "Account password")}
+<button id="go">Sync on this phone</button><button id="obx" class="alt">Cancel</button><small id="oberr"></small>`, leave);
+  $("go").onclick = act(async () => { await unlockSync(me, username(), $("p1").value); await syncNow(me, "enable"); leave(); });
 }
 
 // First run only: resolves once the user has chosen. Returns "new-permanent" when a first backup is still needed.

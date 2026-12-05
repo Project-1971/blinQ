@@ -16,7 +16,8 @@ import { BiometricAuth } from "@aparajita/capacitor-biometric-auth";
 import { loadOrCreateIdentity } from "./identity.js";
 import { connect, RELAY } from "./relay.js";
 import { initSignal, myBundle, myIk, startSession, encrypt, decrypt, safety, resetPeer, peerIk, hasSession } from "./signal.js";
-import { onboarding, backupScreen, accountType, lastBackup, accountBack, username, signupScreen, passwordScreen, deleteScreen } from "./account.js";
+import { onboarding, backupScreen, accountType, lastBackup, accountBack, username, signupScreen, passwordScreen, deleteScreen, syncScreen } from "./account.js";
+import { syncNow, syncState } from "./sync.js";
 import { contacts, saveContact, chat, saveChat, addMsg, patchMsg, myName, setMyName, pref, setPref } from "./data.js";
 
 const $ = (i) => document.getElementById(i);
@@ -398,7 +399,7 @@ async function toggleBio() {
   } catch { toast(t("Biometric failed", "Biometric failed")); }
 }
 const PG = {
-  account: [["Account", "Account"], (b) => card(b, [{ i: "key", l: t("Your ID", "Your ID"), v: me.id.slice(0, 10) + "…", f: copyId }, { l: "Account type", v: accountType() === "permanent" ? "Permanent" : "Private" }, { l: "Back up now", v: "Last: " + lastBackup(), f: () => backupScreen(() => refreshPg()) }, ...(username() ? [{ l: "Username", v: username() }, { l: "Change password", f: () => passwordScreen(me, () => refreshPg()) }, { l: "Delete account", f: () => deleteScreen(me, () => refreshPg()) }] : [{ l: "Create username account", f: () => signupScreen(me, () => refreshPg()) }]), { l: t("Delete all data", "Delete all data"), f: () => confirm("All chats, contacts and keys will be erased. Sure?") && wipe() }])],
+  account: [["Account", "Account"], (b) => card(b, [{ i: "key", l: t("Your ID", "Your ID"), v: me.id.slice(0, 10) + "…", f: copyId }, { l: "Account type", v: accountType() === "permanent" ? "Permanent" : "Private" }, { l: "Back up now", v: "Last: " + lastBackup(), f: () => backupScreen(() => refreshPg()) }, ...(username() ? [{ l: "Username", v: username() }, { l: "Contact sync", v: syncState(), f: () => syncScreen(me, () => refreshPg()) }, { l: "Change password", f: () => passwordScreen(me, () => refreshPg()) }, { l: "Delete account", f: () => deleteScreen(me, () => refreshPg()) }] : [{ l: "Create username account", f: () => signupScreen(me, () => refreshPg()) }]), { l: t("Delete all data", "Delete all data"), f: () => confirm("All chats, contacts and keys will be erased. Sure?") && wipe() }])],
   privacy: [["Privacy", "Privacy"], (b) => {
     card(b, [visRow("n", t("Who sees my name", "Who sees my name")), visRow("p", t("Who sees my photo", "Who sees my photo")), visRow("a", t("Who sees my About", "Who sees my About"))]);
     card(b, [
@@ -1146,14 +1147,15 @@ function pushToggle() {
 (async () => {
   applyTheme();
   const first = localStorage.getItem("mess.identity.v1") ? "" : await onboarding();
-  if (first === "signed-in") applyTheme();
-  if (first === "restored") {
+  if (first === "restored" || first === "signed-in") {
     applyTheme();
-    if (accountType() === "permanent") setPref("rekey", JSON.stringify(Object.entries(contacts()).filter(([, c]) => c.state === "ok" && !c.g && !c.b).map(([id]) => id)));
+    if (first === "restored" && accountType() === "permanent") setPref("rekey", JSON.stringify(Object.entries(contacts()).filter(([, c]) => c.state === "ok" && !c.g && !c.b).map(([id]) => id)));
   }
   me = await loadOrCreateIdentity(); await initSignal();
   $("myname").value = myName();
   connect(me, onMsg, (s) => ($("st").textContent = tr(s)), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); rekey(); retryInbox(); });
   applyLang(); syncBar(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); lock();
+  const autoSync = () => syncNow(me).catch(() => {});
+  autoSync(); setInterval(autoSync, 15000); addEventListener("online", autoSync); document.addEventListener("visibilitychange", autoSync);
   if (first === "new-permanent") signupScreen(me, (ok) => toast(ok ? "Permanent account ready" : "Not permanent yet. You → Account"));
 })();
