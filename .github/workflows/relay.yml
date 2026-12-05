@@ -7,6 +7,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare D1 database
+        working-directory: relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -e
+          npm install --no-audit --no-fund
+          find_id() { npx wrangler d1 list --json | node -e 'const l=JSON.parse(require("fs").readFileSync(0,"utf8"));process.stdout.write((l.find(d=>d.name==="blinq")||{}).uuid||"")'; }
+          ID=$(find_id)
+          if [ -z "$ID" ]; then npx wrangler d1 create blinq; ID=$(find_id); fi
+          test -n "$ID" || { echo "ERROR: no D1 database. Does the API token have D1 Edit permission?"; exit 1; }
+          sed -i "s/__D1_ID__/$ID/" wrangler.toml
+          npx wrangler d1 migrations apply blinq --remote
+
       - uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
