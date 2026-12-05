@@ -39,11 +39,15 @@ async function fcmAccessToken(env, store) {
   const j = await res.json(); if (!j.access_token) throw new Error("fcm auth failed");
   await store.put("fcmat", { t: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 }); return j.access_token;
 }
-// মেসেজের কিছু না পাঠিয়ে শুধু "নতুন মেসেজ" সংকেত; প্রতি ৪৫ সেকেন্ডে সর্বোচ্চ একটা
+// মেসেজের কিছু না পাঠিয়ে শুধু "নতুন মেসেজ" সংকেত; প্রতি ৫ সেকেন্ডে সর্বোচ্চ একটা, মাঝেরটা পরে পাঠানো হয়
+const PUSH_GAP = 5000;
+async function alarmBy(store, at) { const cur = await store.getAlarm(); if (!cur || cur > at) await store.setAlarm(at); }
 async function pushNotify(env, store) {
   const tok = await store.get("push"); if (!tok) return;
-  if (Date.now() - ((await store.get("pushAt")) || 0) < 45000) return;
+  const last = (await store.get("pushAt")) || 0;
+  if (Date.now() - last < PUSH_GAP) { await store.put("pend", true); await alarmBy(store, last + PUSH_GAP); return; }
   await store.put("pushAt", Date.now());
+  await store.delete("pend");
   const sa = JSON.parse(env.FCM_SA), at = await fcmAccessToken(env, store);
   const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, { method: "POST", headers: { authorization: "Bearer " + at, "content-type": "application/json" }, body: JSON.stringify({ message: { token: tok, notification: { title: "BlinQ", body: "New message" }, android: { priority: "HIGH", notification: { channel_id: "messages", tag: "blinq" } } } }) });
   if (res.status === 404 || res.status === 400) { if (/UNREGISTERED|NOT_FOUND|INVALID_ARGUMENT/.test(await res.text())) await store.delete("push"); }
@@ -93,11 +97,12 @@ export class Mailbox extends DurableObject {
       const mid = sql.exec("INSERT INTO msgs (ts, d) VALUES (?, ?) RETURNING id", Date.now(), d).one().id;
       let live = false;
       for (const ws of this.ctx.getWebSockets()) {
-        if (ws.deserializeAttachment()?.authed) { ws.send(JSON.stringify({ t: "msg", id: mid, d })); live = true; }
+        const a = ws.deserializeAttachment();
+        if (a?.authed) { ws.send(JSON.stringify({ t: "msg", id: mid, d })); if (!a.bg) live = true; } // ব্যাকগ্রাউন্ডের অ্যাপকে "খোলা" ধরা হয় না
       }
       if (this.env.FCM_SA) {
         if (!live) this.ctx.waitUntil(pushNotify(this.env, this.ctx.storage).catch(() => {}));
-        else if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + 8000); // সংযোগ আছে মনে হলেও ৮ সেকেন্ডে ack না এলে পুশ
+        else await alarmBy(this.ctx.storage, Date.now() + 8000); // সংযোগ আছে মনে হলেও ৮ সেকেন্ডে ack না এলে পুশ
       }
       return new Response(null, { status: 202 });
     }
@@ -127,6 +132,9 @@ export class Mailbox extends DurableObject {
 
     if (m.t === "ack" && Array.isArray(m.ids)) {
       for (const i of m.ids.slice(0, 100)) sql.exec("DELETE FROM msgs WHERE id = ?", Number(i)); // ডেলিভারির পর মুছে ফেলা
+    } else if (m.t === "bg") {
+      ws.serializeAttachment({ ...a, bg: !!m.v });
+      if (!m.v) await this.ctx.storage.delete("pend");
     } else if (m.t === "prekeys" && typeof m.b === "string" && m.b.length <= 16384) {
       await this.ctx.storage.put("prekeys", m.b);
     } else if (m.t === "push" && typeof m.tok === "string" && m.tok.length <= 4096) {
@@ -135,7 +143,7 @@ export class Mailbox extends DurableObject {
   }
 
   async alarm() {
-    if (this.env.FCM_SA && this.ctx.storage.sql.exec("SELECT COUNT(*) AS n FROM msgs").one().n > 0) await pushNotify(this.env, this.ctx.storage).catch(() => {});
+    if (this.env.FCM_SA && ((await this.ctx.storage.get("pend")) || this.ctx.storage.sql.exec("SELECT COUNT(*) AS n FROM msgs").one().n > 0)) await pushNotify(this.env, this.ctx.storage).catch(() => {});
   }
 
   webSocketClose(ws) { try { ws.close(1000); } catch {} }
