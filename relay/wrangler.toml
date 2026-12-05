@@ -9,3 +9,12 @@ class_name = "Mailbox"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Mailbox"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "blinq"
+database_id = "__D1_ID__"   # filled in by the deploy workflow
+migrations_dir = "migrations"
+
+[vars]
+USERNAME_COOLING_DAYS = "30"
