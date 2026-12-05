@@ -21,7 +21,7 @@ export async function unseal(text, password) {
   } catch { throw new Error("Wrong password or damaged file"); }
 }
 
-const PREFS = ["blinq.name", "blinq.p.about", "blinq.p.photo", "blinq.p.theme", "blinq.p.v.n", "blinq.p.v.p", "blinq.p.v.a"];
+const PREFS = ["blinq.name", "blinq.p.about", "blinq.p.photo", "blinq.p.theme", "blinq.p.user", "blinq.p.v.n", "blinq.p.v.p", "blinq.p.v.a"];
 const CONTACT_ID = /^([A-Za-z0-9_-]{43}|[gb][0-9a-f]{16})$/;
 const keys = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i));
 const json = (k, d) => JSON.parse(localStorage.getItem(k) || d);

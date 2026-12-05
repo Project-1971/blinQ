@@ -4,10 +4,12 @@ import { Filesystem, Directory } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
 import { seal, unseal, collect, apply } from "./backup.js";
 import { pref, setPref, setMyName } from "./data.js";
+import { register, login, recover, changePassword, deleteAccount, newRecoveryKey } from "./cloud.js";
 
 const $ = (i) => document.getElementById(i);
 let onBack = null;
-export const accountType = () => (pref("acct", "private") === "permanent" ? "permanent" : "private");
+export const username = () => pref("user", "");
+export const accountType = () => (username() || pref("acct", "private") === "permanent" ? "permanent" : "private");
 export const lastBackup = () => { const t = +pref("lastbk", "0"); return t ? new Date(t).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : "Never"; };
 export function accountBack() { if ($("ob").hidden) return false; onBack?.(); return true; }
 const close = () => { $("ob").hidden = true; $("ob").innerHTML = ""; onBack = null; };
@@ -57,16 +59,80 @@ function restoreScreen(back, done) {
   };
 }
 
+const userField = `<input id="un" placeholder="Username (a-z, 0-9, _)" maxlength="20" autocapitalize="none" autocorrect="off" autocomplete="username">`;
+const passField = (id, hint) => `<input id="${id}" type="password" placeholder="${hint}">`;
+const name = () => $("un").value.trim().toLowerCase();
+function newPassword() {
+  const p = $("p1").value;
+  if (p.length < 8) throw new Error("Use at least 8 characters");
+  if (p !== $("p2").value) throw new Error("The passwords do not match");
+  return p;
+}
+// Runs a button's work with a busy state and shows any error on the screen.
+const act = (fn) => async () => {
+  $("go").disabled = true; $("oberr").textContent = "Please wait…";
+  try { await fn(); } catch (e) { if ($("go")) $("go").disabled = false; if ($("oberr")) fail(e); }
+};
+
+export function signupScreen(me, done) {
+  const leave = (ok) => { close(); done?.(ok); };
+  screen(`<h2>Create permanent account</h2><p>Your ID stays the same.</p>${userField}${passField("p1", "Password (8+ characters)")}${passField("p2", "Type the password again")}
+<button id="go">Next</button><button id="obx" class="alt">Cancel</button><small id="oberr"></small>`, () => leave(false));
+  $("go").onclick = act(async () => {
+    const u = name(), p = newPassword(), key = newRecoveryKey();
+    if (!/^[a-z0-9_]{3,20}$/.test(u)) throw new Error("Use 3-20 letters, numbers or _");
+    screen(`<h2>Your recovery key</h2><p>Write it on paper. It is the only way back if you forget the password. It is shown once.</p>
+<h3 style="user-select:text;-webkit-user-select:text;word-break:break-word">${key}</h3><label><input id="ok" type="checkbox"> I have written it down</label>
+<button id="go">Create account</button><button id="obx" class="alt">Cancel</button><small id="oberr"></small>`, () => leave(false));
+    $("go").onclick = act(async () => {
+      if (!$("ok").checked) throw new Error("Write the key down first");
+      setPref("user", await register(me, u, p, key));
+      leave(true);
+    });
+  });
+}
+
+function signInScreen(back, done) {
+  screen(`<h2>Sign in</h2>${userField}${passField("p1", "Password")}<small>Use one phone only. Remove BlinQ from the old phone. Contacts are not synced yet.</small>
+<button id="go">Sign in</button><button id="fg" class="alt">Forgot password</button><button id="obx" class="alt">Back</button><small id="oberr"></small>`, back);
+  const finish = async (data, u) => { await apply(data); setPref("user", u); close(); done(); };
+  $("go").onclick = act(async () => { const u = name(); await finish(await login(u, $("p1").value), u); });
+  $("fg").onclick = () => {
+    screen(`<h2>Use recovery key</h2>${userField}<input id="rk" placeholder="Recovery key" autocapitalize="characters" autocorrect="off">${passField("p1", "New password (8+ characters)")}${passField("p2", "Type it again")}
+<button id="go">Recover</button><button id="obx" class="alt">Back</button><small id="oberr"></small>`, () => signInScreen(back, done));
+    $("go").onclick = act(async () => { const u = name(), p = newPassword(); await finish(await recover(u, $("rk").value, p), u); });
+  };
+}
+
+export function passwordScreen(me, done) {
+  const leave = () => { close(); done?.(); };
+  screen(`<h2>Change password</h2>${passField("p0", "Current password")}${passField("p1", "New password (8+ characters)")}${passField("p2", "Type it again")}
+<button id="go">Change</button><button id="obx" class="alt">Cancel</button><small id="oberr"></small>`, leave);
+  $("go").onclick = act(async () => { await changePassword(me, username(), $("p0").value, newPassword()); leave(); });
+}
+
+export function deleteScreen(me, done) {
+  const leave = () => { close(); done?.(); };
+  screen(`<h2>Delete account</h2><p>Removes the username account from the server. Chats on this phone stay. Type your username to confirm.</p>${userField}
+<button id="go">Delete account</button><button id="obx" class="alt">Cancel</button><small id="oberr"></small>`, leave);
+  $("go").onclick = act(async () => {
+    if (name() !== username()) throw new Error("The username does not match");
+    await deleteAccount(me); setPref("user", ""); setPref("acct", "private"); leave();
+  });
+}
+
 // First run only: resolves once the user has chosen. Returns "new-permanent" when a first backup is still needed.
 export function onboarding() {
   return new Promise((done) => {
     const home = () => {
       screen(`<h2>Welcome to BlinQ</h2><input id="nm" maxlength="30" placeholder="Your name">
 <button class="obc" id="priv"><b>Private account</b><span>Nothing to set up. If you reinstall, everything is erased.</span></button>
-<button class="obc" id="perm"><b>Permanent account</b><span>Keep your ID and contacts after a reinstall, using a backup file and password.</span></button>
+<button class="obc" id="perm"><b>Permanent account</b><span>Username and password. Keeps your ID after a reinstall.</span></button>
+<button id="si" class="alt">Sign in</button>
 <button id="res" class="alt">Restore from backup</button>`, null);
       const pick = (type) => { setMyName($("nm").value.trim()); setPref("acct", "private"); close(); done(type === "permanent" ? "new-permanent" : "private"); };
       $("priv").onclick = () => pick("private"); $("perm").onclick = () => pick("permanent");
+      $("si").onclick = () => signInScreen(home, () => done("signed-in"));
       $("res").onclick = () => restoreScreen(home, () => done("restored"));
     };
     home();
