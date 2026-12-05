@@ -15,7 +15,8 @@ import jsQR from "jsqr";
 import { BiometricAuth } from "@aparajita/capacitor-biometric-auth";
 import { loadOrCreateIdentity } from "./identity.js";
 import { connect, RELAY } from "./relay.js";
-import { initSignal, myBundle, myIk, startSession, encrypt, decrypt, safety, resetPeer, peerIk } from "./signal.js";
+import { initSignal, myBundle, myIk, startSession, encrypt, decrypt, safety, resetPeer, peerIk, hasSession } from "./signal.js";
+import { onboarding, backupScreen, accountType, lastBackup, accountBack } from "./account.js";
 import { contacts, saveContact, chat, saveChat, addMsg, patchMsg, myName, setMyName, pref, setPref } from "./data.js";
 
 const $ = (i) => document.getElementById(i);
@@ -47,7 +48,16 @@ const sheet = (items) => {
   s.hidden = false;
   s.onclick = (e) => { const i = e.target.dataset?.i; if (i === undefined) return; s.hidden = true; if (i !== "x") items[i][1](); };
 };
+// Known contact without a session (after a restore): build a new one, only if the key is unchanged.
+async function renewSession(id) {
+  const known = peerIk(id); if (!known || hasSession(id)) return;
+  const r = await fetch(`${RELAY}/prekeys/${id}`); if (!r.ok) throw new Error("Relay " + r.status);
+  const bundle = JSON.parse(await r.text()); if (bundle.ik !== known) throw new Error("Safety code changed");
+  await startSession(id, bundle);
+}
 const tx1 = (id, obj) => run(async () => {
+  if (contacts()[id]?.old) throw new Error("Add this contact again first");
+  await renewSession(id);
   const e = await encrypt(id, JSON.stringify(obj));
   const r = await fetch(`${RELAY}/send/${id}`, { method: "POST", body: btoa(JSON.stringify({ f: me.id, ...e })) });
   if (r.status !== 202) throw new Error("Relay " + r.status);
@@ -92,6 +102,7 @@ function openChat(id) {
 
 async function send() {
   const x = $("inp").value.trim(), id = cur; if (!x || !id) return;
+  if (contacts()[id]?.old) return toast("Old chat from a backup. Add this contact again.");
   if (contacts()[id]?.left) return toast("You left this group");
   const msg = { i: uid(), o: 1, x, t: Date.now(), q: 1, ...(replyTo && { r: replyTo }), ...(contacts()[id]?.dis && { exp: Date.now() + contacts()[id].dis * 1000 }) };
   $("inp").value = ""; saveContact(id, { dr: "" }); syncBar(); addMsg(id, msg); replyTo = null; $("rb").hidden = true; fresh = false; renderMsgs(); $("msgs").scrollTop = 1e9; flushQ();
@@ -154,7 +165,7 @@ async function addFromText(txt) {
     const bundle = JSON.parse(await r.text());
     if (bundle.ik !== d.ik) throw new Error("Key mismatch, possible impersonation!"); // QR-ই বিশ্বাসের উৎস
     await run(() => startSession(d.id, bundle));
-    saveContact(d.id, { name: peerName(d.n) || "BlinQ " + d.id.slice(0, 5), state: "ok" });
+    saveContact(d.id, { name: peerName(d.n) || "BlinQ " + d.id.slice(0, 5), state: "ok", old: 0 });
     toast("Contact added"); openChat(d.id); sendProfile(d.id);
   } catch (e) { toast(e.message); }
 }
@@ -337,7 +348,7 @@ async function toggleBio() {
   } catch { toast(t("Biometric failed", "Biometric failed")); }
 }
 const PG = {
-  account: [["Account", "Account"], (b) => card(b, [{ i: "key", l: t("Your ID", "Your ID"), v: me.id.slice(0, 10) + "…", f: copyId }, { l: t("Backup", "Backup"), v: t("Coming soon", "Coming soon") }, { l: t("Delete all data", "Delete all data"), f: () => confirm("All chats, contacts and keys will be erased. Sure?") && wipe() }])],
+  account: [["Account", "Account"], (b) => card(b, [{ i: "key", l: t("Your ID", "Your ID"), v: me.id.slice(0, 10) + "…", f: copyId }, { l: "Account type", v: accountType() === "permanent" ? "Permanent" : "Private" }, { l: "Back up now", v: "Last: " + lastBackup(), f: () => backupScreen(() => refreshPg()) }, ...(accountType() === "permanent" ? [] : [{ l: "Make permanent", f: () => backupScreen(() => refreshPg(), "permanent") }]), { l: t("Delete all data", "Delete all data"), f: () => confirm("All chats, contacts and keys will be erased. Sure?") && wipe() }])],
   privacy: [["Privacy", "Privacy"], (b) => {
     card(b, [visRow("n", t("Who sees my name", "Who sees my name")), visRow("p", t("Who sees my photo", "Who sees my photo")), visRow("a", t("Who sees my About", "Who sees my About"))]);
     card(b, [
@@ -489,6 +500,7 @@ const statusIcons = () => { try { window.BlinqNative.setDark(pref("theme", "dark
 
 function goBack() {
   if (!$("lock").hidden) return true;
+  if (accountBack()) return true;
   if (rec) { recFinish(false); return true; }
   if (selMode) { endSelect(); return true; }
   for (const [id, fn] of [["mm", closeMM], ["emp", () => ($("emp").hidden = true)], ["att", () => ($("att").hidden = true)], ["fw", () => ($("fw").hidden = true)], ["pv", () => ($("pv").hidden = true)], ["vw", () => ($("vw").hidden = true)]]) if (!$(id).hidden) { fn(); return true; }
@@ -1045,6 +1057,15 @@ function openGroupInfo(id) {
 
 // ---- v0.13.0: push notifications (Android, Firebase) ----
 let pushTok = "", pushErr = "", wsRef = null, pushInit = false;
+let rekeying = false;
+async function rekey() {
+  if (rekeying) return; rekeying = true;
+  try {
+    for (const id of JSON.parse(pref("rekey", "[]"))) {
+      try { await tx1(id, profilePayload()); setPref("rekey", JSON.stringify(JSON.parse(pref("rekey", "[]")).filter((x) => x !== id))); } catch {}
+    }
+  } finally { rekeying = false; }
+}
 const sendBg = () => { try { if (wsRef?.readyState === 1) wsRef.send(JSON.stringify({ t: "bg", v: document.hidden })); } catch {} };
 document.addEventListener("visibilitychange", sendBg);
 const sendTok = () => { try { if (wsRef?.readyState === 1) wsRef.send(JSON.stringify({ t: "push", tok: pref("push", "1") === "1" ? pushTok : "" })); } catch {} };
@@ -1074,8 +1095,14 @@ function pushToggle() {
 
 (async () => {
   applyTheme();
+  const first = localStorage.getItem("mess.identity.v1") ? "" : await onboarding();
+  if (first === "restored") {
+    applyTheme();
+    if (accountType() === "permanent") setPref("rekey", JSON.stringify(Object.entries(contacts()).filter(([, c]) => c.state === "ok" && !c.g && !c.b).map(([id]) => id)));
+  }
   me = await loadOrCreateIdentity(); await initSignal();
   $("myname").value = myName();
-  connect(me, onMsg, (s) => ($("st").textContent = tr(s)), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); });
+  connect(me, onMsg, (s) => ($("st").textContent = tr(s)), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); rekey(); });
   applyLang(); syncBar(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); lock();
+  if (first === "new-permanent") backupScreen((ok) => toast(ok ? "Permanent account ready" : "Not permanent yet. You → Account"), "permanent");
 })();

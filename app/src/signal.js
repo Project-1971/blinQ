@@ -21,11 +21,12 @@ const store = {
   loadSession: async (id) => get("ses." + id), storeSession: async (id, rec) => put("ses." + id, rec),
 };
 const addr = (id) => new SignalProtocolAddress(id, 1);
+export const hasSession = (id) => get("ses." + id + ".1") !== undefined;
 
 export async function initSignal() {
-  if (get("ikp")) return;
-  put("ikp", await KeyHelper.generateIdentityKeyPair());
-  put("rid", KeyHelper.generateRegistrationId());
+  if (!get("ikp")) put("ikp", await KeyHelper.generateIdentityKeyPair());
+  if (get("rid") === undefined) put("rid", KeyHelper.generateRegistrationId());
+  if (get("spk.1")) return; // a restored backup has an identity key but no signed prekey yet
   const spk = await KeyHelper.generateSignedPreKey(get("ikp"), 1);
   put("spk.1", spk.keyPair); put("spk.1.sig", spk.signature);
 }
