@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { accounts } from "./accounts.js";
 
 const MAX_MSG = 64 * 1024;          // এক মেসেজের সর্বোচ্চ আকার
 const MAX_QUEUE = 1000;             // অফলাইন কিউয়ে সর্বোচ্চ মেসেজ
@@ -56,6 +57,14 @@ async function pushNotify(env, store) {
 export default {
   async fetch(req, env) {
     if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
+    const acct = new URL(req.url).pathname.match(/^\/acct\/([a-z]+)$/);
+    if (acct) {
+      let res;
+      try { res = await accounts(req, env, acct[1], verify); }
+      catch { res = new Response(JSON.stringify({ error: "Server error" }), { status: 500 }); }
+      for (const [k, v] of Object.entries(CORS)) res.headers.set(k, v);
+      return res;
+    }
     const m = new URL(req.url).pathname.match(/^\/(ws|send|prekeys)\/([A-Za-z0-9_-]{43})$/);
     if (!m) return new Response("not found", { status: 404, headers: CORS });
     const h = new Headers(req.headers);
@@ -78,6 +87,11 @@ export class Mailbox extends DurableObject {
   async fetch(req) {
     const route = req.headers.get("x-route"), id = req.headers.get("x-mailbox");
     const sql = this.ctx.storage.sql;
+
+    if (route === "purge") { // account deletion; only the Worker itself can reach this route
+      sql.exec("DELETE FROM msgs"); await this.ctx.storage.delete(["push", "prekeys", "pend"]);
+      return new Response(null, { status: 204 });
+    }
 
     if (route === "ws") {
       if (req.headers.get("upgrade") !== "websocket") return new Response("websocket required", { status: 426 });
