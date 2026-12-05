@@ -4,7 +4,11 @@ export const contacts = () => L("c", "{}");
 export const saveContact = (id, c) => { const a = contacts(); a[id] = { ...a[id], ...c }; S("c", a); };
 export const chat = (id) => L("m." + id, "[]");
 export const saveChat = (id, m) => S("m." + id, m);
-export const addMsg = (id, msg) => { const m = chat(id); m.push(msg); saveChat(id, m); };
+export const addMsg = (id, msg) => {
+  const m = chat(id);
+  if (!msg.o && msg.i && m.some((x) => !x.o && x.i === msg.i && x.u === msg.u)) return;
+  m.push(msg); saveChat(id, m);
+};
 export const patchMsg = (id, i, fn) => { const m = chat(id), x = m.find((y) => y.i === i); if (x) { fn(x); saveChat(id, m); } };
 export const myName = () => localStorage.getItem("blinq.name") || "";
 export const setMyName = (n) => localStorage.setItem("blinq.name", n);

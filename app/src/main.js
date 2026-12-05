@@ -112,7 +112,7 @@ async function flushQ() {
   if (flushing) return; flushing = true;
   try {
     for (const id of Object.keys(contacts())) for (const m of chat(id).filter((x) => x.o && x.q)) {
-      try { await tx(id, { k: "m", i: m.i, x: m.x, n: pref("v.n", "contacts") !== "none" ? myName() : "", ...(m.r && { r: m.r }), ...(m.fw && { fw: 1 }) }); patchMsg(id, m.i, (x) => { delete x.q; }); playSent(); if (cur === id) renderMsgs(); } catch { return; }
+      try { await tx(id, { k: "m", i: m.i, x: m.x, n: pref("v.n", "contacts") !== "none" ? myName() : "", ...(m.r && { r: m.r }), ...(m.fw && { fw: 1 }) }); patchMsg(id, m.i, (x) => { delete x.q; }); playSent(); if (cur === id) renderMsgs(); } catch { break; } // keep this chat in order, carry on with the others
     }
   } finally { flushing = false; }
 }
@@ -129,33 +129,83 @@ function chatMenu() {
 }
 
 const applyTheme = () => { document.documentElement.dataset.theme = pref("theme", "dark"); statusIcons(); applyWpVar(); };
-const seen = new Set();
-const onMsg = (m) => run(async () => {
-  if (seen.has(m.id)) return; seen.add(m.id);
-  let fr;
+// A message is acked only after it is saved. Decryption can run just once (the ratchet moves on),
+// so the decrypted payload is parked in "blinq.inbox" until handling has succeeded.
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const memInbox = new Map(), healed = new Map();
+const markDone = (tag) => localStorage.setItem("blinq.done", JSON.stringify([...load("blinq.done", []), tag].slice(-500)));
+function park(tag, entry) {
+  memInbox.set(tag, entry);
+  const all = load("blinq.inbox", {}); all[tag] = entry; localStorage.setItem("blinq.inbox", JSON.stringify(all));
+}
+function unpark(tag) {
+  memInbox.delete(tag);
+  const all = load("blinq.inbox", {}); delete all[tag]; localStorage.setItem("blinq.inbox", JSON.stringify(all));
+}
+
+async function handle(f, text) {
+  const c = contacts()[f];
+  if (c?.state === "blocked") return;
+  const p = JSON.parse(text), k = p.k || "m";
+  if (p.g || k === "gu" || k === "gl") { await gotGroup(f, p, k, c); return; }
+  if (k === "m") {
+    if (!c) saveContact(f, { name: peerName(p.n) || "BlinQ " + f.slice(0, 5), state: "pending" });
+    addMsg(f, { i: isMsgId(p.i) ? p.i : uid(), o: 0, x: String(p.x), t: Date.now(), ...(c?.dis && { exp: Date.now() + c.dis * 1000 }), ...quoted(p.r), ...(p.fw && { fw: 1 }) });
+    if (!c?.mute) playRecv(); bump(f);
+  } else if (k === "re") patchMsg(f, p.i, (x) => (x.re = { ...x.re, them: String(p.e).slice(0, 8) }));
+  else if (k === "del") patchMsg(f, p.i, (x) => { if (!x.o) { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: GONE, d: 1, re: {} }); } });
+  else if (k === "dis" && c && [0, 3600, 86400, 604800].includes(p.s)) setDis(f, p.s, false);
+  else if (k === "pf") gotProfile(f, p);
+  else if (k === "mc") await gotChunk(f, p);
+  else if (k === "cc") gotCard(f, p);
+  cur === f ? renderMsgs() : $("list").hidden || renderList();
+}
+
+// Tell the user, then offer the sender a fresh session so that later messages arrive again.
+async function undecryptable(f, e) {
+  const c = contacts()[f];
+  if (c && /identity|trust/i.test(e.message)) { saveContact(f, { warn: true }); if (cur === f) openChat(f); return toast("⚠️ Safety code changed"); }
+  if (!c || c.state !== "ok" || !peerIk(f)) return toast("Decryption failed: " + e.message);
+  if (Date.now() - (healed.get(f) || 0) < 600000) return;
+  healed.set(f, Date.now());
+  addMsg(f, sys("A message could not be decrypted. Ask them to send it again.")); bump(f);
+  cur === f ? renderMsgs() : $("list").hidden || renderList();
   try {
-    const { f, t, b } = JSON.parse(atob(m.d));
-    if (!isUserId(f)) return;
-    const c = contacts()[(fr = f)];
-    if (c?.state === "blocked") return;
-    const p = JSON.parse(await decrypt(f, t, b)), k = p.k || "m";
-    if (p.g || k === "gu" || k === "gl") { await gotGroup(f, p, k, c); return; }
-    if (k === "m") {
-      if (!c) saveContact(f, { name: peerName(p.n) || "BlinQ " + f.slice(0, 5), state: "pending" });
-      addMsg(f, { i: isMsgId(p.i) ? p.i : uid(), o: 0, x: String(p.x), t: Date.now(), ...(c?.dis && { exp: Date.now() + c.dis * 1000 }), ...quoted(p.r), ...(p.fw && { fw: 1 }) });
-      if (!c?.mute) playRecv(); bump(f);
-    } else if (k === "re") patchMsg(f, p.i, (x) => (x.re = { ...x.re, them: String(p.e).slice(0, 8) }));
-    else if (k === "del") patchMsg(f, p.i, (x) => { if (!x.o) { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: GONE, d: 1, re: {} }); } });
-    else if (k === "dis" && c && [0, 3600, 86400, 604800].includes(p.s)) setDis(f, p.s, false);
-    else if (k === "pf") gotProfile(f, p);
-    else if (k === "mc") await gotChunk(f, p);
-    else if (k === "cc") gotCard(f, p);
-    cur === f ? renderMsgs() : $("list").hidden || renderList();
-  } catch (e) {
-    if (fr && contacts()[fr] && /identity|trust/i.test(e.message)) { saveContact(fr, { warn: true }); if (cur === fr) openChat(fr); toast("⚠️ Safety code changed"); }
-    else toast("Decryption failed: " + e.message);
+    const r = await fetch(`${RELAY}/prekeys/${f}`); if (!r.ok) return;
+    const bundle = JSON.parse(await r.text()); if (bundle.ik !== peerIk(f)) return;
+    await startSession(f, bundle); sendProfile(f); // not awaited: it queues behind this task
+  } catch {}
+}
+
+// Returns true when the relay may delete its copy.
+async function receive(tag, envelope) {
+  if (load("blinq.done", []).includes(tag)) return true;
+  let entry = memInbox.get(tag) || load("blinq.inbox", {})[tag];
+  if (!entry) {
+    let f, t, b;
+    try { ({ f, t, b } = JSON.parse(atob(envelope))); } catch { return true; }
+    if (!isUserId(f) || contacts()[f]?.state === "blocked") return true;
+    let text;
+    try { text = await decrypt(f, t, b); } catch (e) { await undecryptable(f, e); markDone(tag); return true; }
+    entry = { f, text, n: 0 };
   }
+  try {
+    park(tag, entry);
+    await handle(entry.f, entry.text);
+  } catch (e) {
+    entry.n++;
+    if (entry.n < 5) { try { park(tag, entry); } catch {} toast("Message not saved yet, will retry"); return false; }
+    toast("A message could not be saved: " + e.message);
+  }
+  unpark(tag); markDone(tag);
+  return true;
+}
+const onMsg = (m) => run(async () => {
+  try { return await receive(String(m.d).slice(-48), m.d); }
+  catch { return false; } // storage failure: leave it on the relay
 });
+const retryInbox = () => run(async () => { for (const tag of Object.keys(load("blinq.inbox", {}))) await receive(tag); });
+setInterval(retryInbox, 30000);
 
 async function addFromText(txt) {
   let d; try { d = JSON.parse(txt); if (d.v !== 1 || !isUserId(d.id) || typeof d.ik !== "string") throw 0; } catch { return toast("Invalid QR"); }
@@ -1102,7 +1152,7 @@ function pushToggle() {
   }
   me = await loadOrCreateIdentity(); await initSignal();
   $("myname").value = myName();
-  connect(me, onMsg, (s) => ($("st").textContent = tr(s)), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); rekey(); });
+  connect(me, onMsg, (s) => ($("st").textContent = tr(s)), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); rekey(); retryInbox(); });
   applyLang(); syncBar(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); lock();
   if (first === "new-permanent") backupScreen((ok) => toast(ok ? "Permanent account ready" : "Not permanent yet. You → Account"), "permanent");
 })();

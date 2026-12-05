@@ -14,8 +14,7 @@ export function connect(me, onMessage, onStatus, onReady) {
     } else if (m.t === "ready") {
       onStatus("Connected"); onReady?.(ws);
     } else if (m.t === "msg") {
-      await onMessage(m);
-      ws.send(JSON.stringify({ t: "ack", ids: [m.id] }));
+      if ((await onMessage(m)) !== false) ws.send(JSON.stringify({ t: "ack", ids: [m.id] }));
     }
   };
 }
