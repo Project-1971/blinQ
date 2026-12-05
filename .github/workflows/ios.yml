@@ -54,6 +54,13 @@ jobs:
             exit 1
           }
 
+      - name: Use splash.png for the launch screen
+        run: |
+          for f in ios/App/App/Assets.xcassets/Splash.imageset/*.png; do
+            cp assets/splash.png "$f"
+            echo "Replaced $f"
+          done
+
       - name: Sync iOS
         run: npx cap sync ios
 
