@@ -2,6 +2,7 @@
   "appId": "app.blinq.messenger",
   "appName": "BlinQ",
   "webDir": "dist",
+  "backgroundColor": "#180248",
   "plugins": {
     "SplashScreen": {
       "launchShowDuration": 0,

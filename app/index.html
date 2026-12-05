@@ -115,7 +115,10 @@ footer #snd{touch-action:none;-webkit-user-select:none;user-select:none}
 #splash{position:fixed;inset:0;z-index:20;background:#180248;overflow:hidden;animation:spl .3s 1.8s forwards}
 #splash img{position:absolute;left:50%;top:50%;width:min(160vw,100vh);transform:translate(-50%,-50%)}
 @keyframes spl{to{opacity:0;visibility:hidden}}
+#bn{position:fixed;left:8px;right:8px;top:calc(8px + max(var(--sat,0px),env(safe-area-inset-top,0px)));z-index:11;display:flex;align-items:center;gap:12px;padding:10px 12px;background:var(--hd);border-radius:14px;box-shadow:0 4px 16px #0008;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer}
+#bn small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#bn .av{width:40px;height:40px}
 </style></head><body>
+<div id="bn" hidden></div>
 <div id="splash"><img src="./assets/splash.png" alt=""></div>
 <div id="list" class="tab"><div class="top"><button class="cb" id="dotsb"></button><span id="st"></span><button class="cb" id="scanb"></button><button class="cb pr" id="addb"></button></div>
 <h1 id="ltitle"></h1><input id="sq" class="sq" data-p="Search|Search"><div class="chips" id="chips"></div><div id="rows"></div></div>
