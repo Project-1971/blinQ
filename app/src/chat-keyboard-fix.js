@@ -71,6 +71,7 @@
   const messages = () => document.getElementById("msgs");
 
   let composerFocused = false;
+  let keyboardWasVisible = false;
   let baselineHeight = Math.round(
     window.visualViewport?.height || window.innerHeight
   );
@@ -93,6 +94,13 @@
 
     const keyboardVisible =
       composerFocused && baselineHeight - height > 120;
+
+    // Back button hides the keyboard but leaves the box focused; tapping Send would reopen it.
+    if (keyboardWasVisible && !keyboardVisible && composerFocused) {
+      input()?.blur();
+      composerFocused = false;
+    }
+    keyboardWasVisible = keyboardVisible;
 
     document.documentElement.classList.toggle(
       "blinq-kb-open",
