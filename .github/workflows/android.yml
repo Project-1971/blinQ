@@ -115,8 +115,13 @@ jobs:
                 Insets s = insets.getInsets(WindowInsetsCompat.Type.systemBars());
                 Insets k = insets.getInsets(WindowInsetsCompat.Type.ime());
                 float d = getResources().getDisplayMetrics().density;
-                ins = (s.top / d) + "," + (Math.max(s.bottom, k.bottom) / d);
-                return insets;
+                // Keyboard open: shrink the whole content area so the WebView ends at the keyboard's top edge.
+                findViewById(android.R.id.content).setPadding(0, 0, 0, k.bottom);
+                ins = (s.top / d) + "," + (k.bottom > 0 ? 0 : s.bottom / d);
+                getBridge().getWebView().post(() -> getBridge().getWebView().evaluateJavascript(
+                  "window.dispatchEvent(new Event('resize'))", null));
+                // Consumed, so the WebView does not adjust for the keyboard a second time.
+                return WindowInsetsCompat.CONSUMED;
               });
 
               getBridge().getWebView().addJavascriptInterface(new Object() {
@@ -136,6 +141,12 @@ jobs:
             }
           }
           JAVA
+
+      - name: Hide the Android 12+ system splash icon
+        run: |
+          F=android/app/src/main/res/values/styles.xml
+          sed -i 's|\(<style name="AppTheme.NoActionBarLaunch"[^>]*>\)|\1\n        <item name="windowSplashScreenBackground">#180248</item>\n        <item name="windowSplashScreenAnimatedIcon">@android:color/transparent</item>|' "$F"
+          grep -q windowSplashScreenAnimatedIcon "$F" || { echo "ERROR: splash theme not patched"; cat "$F"; exit 1; }
 
       - name: Version code and signing
         run: |
