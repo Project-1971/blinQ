@@ -112,7 +112,11 @@ footer #snd{touch-action:none;-webkit-user-select:none;user-select:none}
 .wfm{display:flex;align-items:center;gap:2px;flex:1;height:34px}.wfm i{width:3px;border-radius:2px;background:currentColor;opacity:.35}.wfm i.on{opacity:1}
 .vr{padding:2px 8px;font-size:12px;border-radius:10px;background:rgba(255,255,255,.18);color:inherit}.i .vr{background:var(--fld)}.vt{opacity:.75;font-size:12px;min-width:32px;text-align:right}
 .sn{font-size:12.5px;font-weight:500;margin-bottom:2px}.ct small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.grows{flex:1;overflow:auto}
+#splash{position:fixed;inset:0;z-index:20;background:#180248;overflow:hidden;animation:spl .3s 1.8s forwards}
+#splash img{position:absolute;left:50%;top:50%;width:min(160vw,100vh);transform:translate(-50%,-50%)}
+@keyframes spl{to{opacity:0;visibility:hidden}}
 </style></head><body>
+<div id="splash"><img src="./assets/splash.png" alt=""></div>
 <div id="list" class="tab"><div class="top"><button class="cb" id="dotsb"></button><span id="st"></span><button class="cb" id="scanb"></button><button class="cb pr" id="addb"></button></div>
 <h1 id="ltitle"></h1><input id="sq" class="sq" data-p="Search|Search"><div class="chips" id="chips"></div><div id="rows"></div></div>
 <div id="grp" class="tab" hidden></div><div id="bro" class="tab" hidden></div><div id="you" class="tab" hidden></div>
