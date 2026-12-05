@@ -97,6 +97,8 @@ jobs:
             @Override
             public void onCreate(Bundle b) {
               super.onCreate(b);
+              getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.parseColor("#180248")));
+              getBridge().getWebView().setBackgroundColor(Color.parseColor("#180248"));
 
               getWindow().setFlags(
                 WindowManager.LayoutParams.FLAG_SECURE,
@@ -147,6 +149,11 @@ jobs:
           F=android/app/src/main/res/values/styles.xml
           sed -i 's|\(<style name="AppTheme.NoActionBarLaunch"[^>]*>\)|\1\n        <item name="windowSplashScreenBackground">#180248</item>\n        <item name="windowSplashScreenAnimatedIcon">@android:color/transparent</item>|' "$F"
           grep -q windowSplashScreenAnimatedIcon "$F" || { echo "ERROR: splash theme not patched"; cat "$F"; exit 1; }
+          # No picture in the native launch screen (it showed the splash twice on older Android), no white window behind the page.
+          sed -i 's|@drawable/splash<|#180248<|' "$F"
+          sed -i 's|\(<style name="AppTheme.NoActionBar"[^>]*>\)|\1\n        <item name="android:windowBackground">@color/blinq_splash</item>|' "$F"
+          sed -i 's|</resources>|    <color name="blinq_splash">#180248</color>\n</resources>|' "$F"
+          ! grep -q '@drawable/splash<' "$F" && grep -q 'android:windowBackground' "$F" || { echo "ERROR: splash background not patched"; cat "$F"; exit 1; }
 
       - name: Version code and signing
         run: |
