@@ -36,7 +36,7 @@ small,.empty{color:var(--mu)}.empty{padding:24px}
 .re{position:absolute;right:6px;bottom:-12px;background:var(--hd);border-radius:10px;padding:0 4px;font-size:13px}
 footer{display:flex;gap:8px;padding:8px 8px calc(8px + max(var(--sab,0px),env(safe-area-inset-bottom,0px)));background:var(--hd)}
 footer input{flex:1;border-radius:20px;padding:10px 14px}footer button{display:grid;place-items:center}
-#req,#rb,#warn{padding:8px 12px;background:var(--hd);text-align:center}#rb{display:flex;justify-content:space-between;align-items:center;color:var(--mu)}
+#req,#rb,#warn,#relink{padding:8px 12px;background:var(--hd);text-align:center}#rb{display:flex;justify-content:space-between;align-items:center;color:var(--mu)}
 #warn{background:#7a3b00;color:#fff}
 .pad{padding:16px;display:flex;flex-direction:column;gap:12px;align-items:center}
 #qr{width:240px;height:240px;background:#fff;border-radius:8px}#vid{width:100%;border-radius:8px}
@@ -120,6 +120,14 @@ footer #snd{touch-action:none;-webkit-user-select:none;user-select:none}
 #ob{position:fixed;inset:0;z-index:8;background:var(--bg);overflow:auto}
 .obw{display:flex;flex-direction:column;gap:12px;max-width:420px;margin:0 auto;padding:calc(24px + max(var(--sat,0px),env(safe-area-inset-top,0px))) 20px calc(24px + max(var(--sab,0px),env(safe-area-inset-bottom,0px)))}
 .obw .obc{display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--hd);color:var(--tx);padding:16px}.obw .obc span,.obw p,.obw small{color:var(--mu)}.obw .alt{background:var(--hd);color:var(--tx)}.obw label{display:flex;gap:8px;align-items:center}
+.obw.lg{box-sizing:border-box;min-height:100%;justify-content:center;gap:1.2vh;padding-top:calc(1.5vh + max(var(--sat,0px),env(safe-area-inset-top,0px)));padding-bottom:calc(1.5vh + max(var(--sab,0px),env(safe-area-inset-bottom,0px)))}
+.lg>*{flex:none;margin:0}.lg input{width:100%;box-sizing:border-box;padding:min(13px,1.7vh) 12px}.lg #go{padding:min(13px,1.7vh)}.lg #go:disabled{opacity:.5}.lg #oberr:empty{display:none}.lg #oberr{color:#ff6b6b;text-align:center}
+.lgh{display:flex;flex-direction:column;align-items:center}.lgh img{width:min(88px,10vh);height:min(88px,10vh);border-radius:22%}.lgh h2{margin:.5vh 0 0}
+.pw{position:relative}.pw input{padding-right:46px}.pw button{position:absolute;right:2px;top:50%;transform:translateY(-50%);background:none;color:var(--mu);padding:8px 10px;display:flex}
+.lg .lnk{background:none;color:var(--acl);padding:4px;align-self:center}.lg .lnk.end{align-self:flex-end}
+.or{display:flex;align-items:center;gap:10px;color:var(--mu);font-size:13px}.or::before,.or::after{content:"";flex:1;height:1px;background:var(--fld)}
+.lg .obc{padding:min(14px,1.5vh) 14px;gap:2px}.lg .obc span{font-size:12.5px;line-height:1.3}
+@media(max-height:620px){.lgh img{display:none}.lg .obc span{font-size:11.5px}.lg .obc{padding:6px 12px}.lg input,.lg #go{padding-top:8px;padding-bottom:8px}}
 </style></head><body>
 <div id="ob" hidden></div>
 <div id="bn" hidden></div>
@@ -130,6 +138,7 @@ footer #snd{touch-action:none;-webkit-user-select:none;user-select:none}
 <div id="chat" hidden><header><button id="back">←</button><div class="chav" id="chav"></div><div class="ct" id="chhd"><b id="cname"></b><small id="cabout"></small></div><button id="csb"></button><button id="menu"></button></header>
 <input id="csq" class="sq" data-p="Search in chat|Search in chat" hidden>
 <div id="req" hidden><span data-l="Unknown person|Unknown person"></span> <button id="acc" data-l="Accept|Accept"></button> <button id="blk" data-l="Block|Block"></button></div>
+<div id="relink" hidden><span data-l="Messages could not be opened|Messages could not be opened"></span> <button id="rl" data-l="Reconnect|Reconnect"></button> <button id="rlb" data-l="Block|Block"></button></div>
 <div id="warn" hidden><span data-l="Safety code changed|Safety code changed"></span> <button id="wrs" data-l="Reset|Reset"></button></div>
 <div id="msgs"></div><button id="dn" hidden></button><div id="rb" hidden><span id="rbt"></span><button id="rbx">✕</button></div>
 <div id="rcb" hidden><span class="rdot"></span><b id="rct">0:00</b><span id="rch">‹ Slide to cancel</span><div id="rcl" hidden><button id="rcd"></button><button id="rcp"></button><button id="rcs"></button></div></div>
