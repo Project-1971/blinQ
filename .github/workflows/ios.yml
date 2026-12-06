@@ -32,6 +32,9 @@ jobs:
 
       - name: Camera and privacy permissions
         run: |
+          V=$(node -p "require('./package.json').version")
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $V" ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" ios/App/App/Info.plist
           /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'Scan QR codes'" ios/App/App/Info.plist
           /usr/libexec/PlistBuddy -c "Add :NSFaceIDUsageDescription string 'Unlock BLINQ'" ios/App/App/Info.plist
           /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string 'Record voice messages'" ios/App/App/Info.plist
