@@ -97,7 +97,7 @@ function openChat(id) {
   cur = id; replyTo = null; $("rb").hidden = true; $("csq").value = ""; $("csq").hidden = true;
   const c = contacts()[id];
   divAt = c.ur ? c.uf : 0; divN = c.ur || 0; if (c.ur) saveContact(id, { ur: 0, uf: 0 }); fresh = true; selMode = false; selSet.clear(); $("sb").hidden = true; document.querySelector("#chat footer").hidden = false; $("inp").value = c.dr || ""; syncBar();
-  $("cname").textContent = c.name; $("chav").innerHTML = avatar(c, c.name); $("cabout").textContent = c.g ? groupSub(c) : c.b ? c.mem.length + " recipients" : c.about || ""; $("req").hidden = c.state !== "pending"; $("warn").hidden = !c.warn; applyWp(c);
+  $("cname").textContent = c.name; $("chav").innerHTML = avatar(c, c.name); $("cabout").textContent = c.g ? groupSub(c) : c.b ? c.mem.length + " recipients" : c.about || ""; $("req").hidden = c.state !== "pending" || !!c.relink; $("relink").hidden = !c.relink; $("warn").hidden = !c.warn; applyWp(c);
   renderMsgs(); show("chat");
 }
 
@@ -147,6 +147,7 @@ function unpark(tag) {
 async function handle(f, text) {
   const c = contacts()[f];
   if (c?.state === "blocked") return;
+  if (c?.relink) { saveContact(f, { relink: 0 }); if (cur === f) setTimeout(() => openChat(f)); } // a message opened, so the session works
   const p = JSON.parse(text), k = p.k || "m";
   if (p.g || k === "gu" || k === "gl") { await gotGroup(f, p, k, c); return; }
   if (k === "m") {
@@ -166,7 +167,7 @@ async function handle(f, text) {
 async function undecryptable(f, e) {
   const c = contacts()[f];
   if (c && /identity|trust/i.test(e.message)) { saveContact(f, { warn: true }); if (cur === f) openChat(f); return toast("⚠️ Safety code changed"); }
-  if (!c || c.state !== "ok" || !peerIk(f)) return toast("Decryption failed: " + e.message);
+  if (!c || c.state !== "ok" || !peerIk(f)) return askReconnect(f, c);
   if (Date.now() - (healed.get(f) || 0) < 600000) return;
   healed.set(f, Date.now());
   addMsg(f, sys("A message could not be decrypted. Ask them to send it again.")); bump(f);
@@ -176,6 +177,24 @@ async function undecryptable(f, e) {
     const bundle = JSON.parse(await r.text()); if (bundle.ik !== peerIk(f)) return;
     await startSession(f, bundle); sendProfile(f); // not awaited: it queues behind this task
   } catch {}
+}
+
+// No usable session and nothing trusted to rebuild it from: let the user decide. Never automatic.
+function askReconnect(f, c) {
+  if (c?.relink) return;
+  saveContact(f, c ? { relink: 1 } : { name: "BlinQ " + f.slice(0, 5), state: "pending", relink: 1 });
+  addMsg(f, sys("A message could not be opened. Tap Reconnect, then ask them to send it again.")); bump(f);
+  if (cur === f) openChat(f); else if (!$("list").hidden) renderList();
+}
+async function reconnect(id) {
+  try {
+    const r = await fetch(`${RELAY}/prekeys/${id}`); if (!r.ok) throw new Error("The other person hasn't been online yet");
+    const bundle = JSON.parse(await r.text()), known = peerIk(id);
+    if (known && bundle.ik !== known) { saveContact(id, { warn: true, relink: 0 }); return openChat(id); }
+    await run(() => startSession(id, bundle));
+    saveContact(id, { state: "ok", relink: 0, old: 0 }); sendProfile(id); openChat(id);
+    toast("Reconnected. Compare the safety code.");
+  } catch (e) { toast(e.message); }
 }
 
 // Returns true when the relay may delete its copy.
@@ -467,7 +486,8 @@ $("pgback").onclick = () => goBack();
 $("snd").onclick = send;
 $("inp").onkeydown = (e) => { if (e.key === "Enter") send(); };
 $("acc").onclick = () => { saveContact(cur, { state: "ok" }); $("req").hidden = true; sendProfile(cur); };
-$("blk").onclick = () => { saveContact(cur, { state: "blocked" }); cur = null; show("list"); };
+$("blk").onclick = $("rlb").onclick = () => { saveContact(cur, { state: "blocked", relink: 0 }); cur = null; show("list"); };
+$("rl").onclick = () => reconnect(cur);
 
 // ---- v0.4.0: নিরাপত্তা ----
 const DIS = { 3600: "1 hour", 86400: "1 day", 604800: "7 days" };
