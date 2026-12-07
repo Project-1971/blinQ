@@ -5,7 +5,7 @@ import { Share } from "@capacitor/share";
 import { seal, unseal, collect, apply } from "./backup.js";
 import { pref, setPref, setMyName } from "./data.js";
 import { register, login, recover, changePassword, deleteAccount, newRecoveryKey, unlockSync } from "./cloud.js";
-import { syncNow, forgetSync } from "./sync.js";
+import { syncNow, forgetSync, syncOn, syncInfo } from "./sync.js";
 
 const $ = (i) => document.getElementById(i);
 let onBack = null;
@@ -191,6 +191,13 @@ export function deleteScreen(me, done) {
 
 export function syncScreen(me, done) {
   const leave = () => { close(); done?.(); };
+  if (syncOn()) {
+    screen(`<h2>Contact sync</h2><p>Keeps an encrypted copy of contacts, groups, broadcast lists, block list and settings on the server. Messages are never included.</p>
+${syncInfo().map(([l, v]) => `<div class="kv"><span>${l}</span><b>${v.replace(/[<>&]/g, "")}</b></div>`).join("")}
+<button id="go">Sync now</button><button id="obx" class="alt">Back</button><small id="oberr"></small>`, leave);
+    $("go").onclick = act(async () => { await syncNow(me, "now"); syncScreen(me, done); });
+    return;
+  }
   screen(`<h2>Contact sync</h2><p>Keeps an encrypted copy of contacts, groups, broadcast lists, block list and settings on the server. Messages are never included.</p>${passField("p1", "Account password")}
 <button id="go">Sync on this phone</button><button id="obx" class="alt">Cancel</button><small id="oberr"></small>`, leave);
   $("go").onclick = act(async () => { await unlockSync(me, username(), $("p1").value); await syncNow(me, "enable"); leave(); });
