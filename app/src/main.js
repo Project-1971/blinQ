@@ -98,7 +98,8 @@ function openChat(id) {
   cur = id; replyTo = null; $("rb").hidden = true; $("csq").value = ""; $("csq").hidden = true;
   const c = contacts()[id];
   divAt = c.ur ? c.uf : 0; divN = c.ur || 0; if (c.ur) saveContact(id, { ur: 0, uf: 0 }); fresh = true; selMode = false; selSet.clear(); $("sb").hidden = true; document.querySelector("#chat footer").hidden = false; $("inp").value = c.dr || ""; syncBar();
-  $("cname").textContent = c.name; $("chav").innerHTML = avatar(c, c.name); $("cabout").textContent = c.g ? groupSub(c) : c.b ? c.mem.length + " recipients" : c.about || ""; $("req").hidden = c.state !== "pending" || !!c.relink; $("relink").hidden = !c.relink; $("warn").hidden = !c.warn; applyWp(c);
+  $("cname").textContent = c.name; $("chav").innerHTML = avatar(c, c.name); $("cabout").textContent = c.g ? groupSub(c) : isRecipient(c) ? "Channel · " + nameOf(c.own) : c.ch ? c.mem.filter((x) => x.st === "ok").length + " joined of " + c.mem.length : c.b ? c.mem.length + " recipients" : c.about || ""; $("req").hidden = c.state !== "pending" || !!c.relink; $("relink").hidden = !c.relink; $("warn").hidden = !c.warn; applyWp(c);
+  const ro = isRecipient(c); document.querySelector("#chat footer").hidden = ro; $("rono").hidden = !ro || c.st === "inv"; $("chinv").hidden = !(ro && c.st === "inv" && !c.left);
   renderMsgs(); show("chat");
 }
 
@@ -151,6 +152,7 @@ async function handle(f, text) {
   if (c?.relink) { saveContact(f, { relink: 0 }); if (cur === f) setTimeout(() => openChat(f)); } // a message opened, so the session works
   const p = JSON.parse(text), k = p.k || "m";
   if (p.g || k === "gu" || k === "gl") { await gotGroup(f, p, k, c); return; }
+  if (p.cn || k === "bu" || k === "br") { await gotChannel(f, p, k, c); return; }
   if (k === "m") {
     if (!c) saveContact(f, { name: peerName(p.n) || "BlinQ " + f.slice(0, 5), state: "pending" });
     addMsg(f, { i: isMsgId(p.i) ? p.i : uid(), o: 0, x: String(p.x), t: Date.now(), ...(c?.dis && { exp: Date.now() + c.dis * 1000 }), ...quoted(p.r), ...(p.fw && { fw: 1 }) });
@@ -251,9 +253,17 @@ async function addFromText(txt) {
 }
 
 const stopCam = () => { stream?.getTracks().forEach((t) => t.stop()); stream = null; $("vid").hidden = true; };
+// Add contact has two tabs; Scan starts the camera in place, My QR stops it.
+function addTab(scan) {
+  $("atq").classList.toggle("on", !scan); $("ats").classList.toggle("on", scan); $("apq").hidden = scan; $("aps").hidden = !scan;
+  if (scan) startCam(); else { stopCam(); drawQR(); }
+}
+const openAdd = (scan) => { show("add"); $("aname").textContent = myName() || "Me"; addTab(!!scan); };
+$("atq").onclick = () => addTab(false); $("ats").onclick = () => addTab(true);
 async function startCam() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+    $("camhint").textContent = "Point the camera at the other person's QR";
     const v = $("vid"); v.srcObject = stream; v.hidden = false; await v.play();
     const c = document.createElement("canvas"), x = c.getContext("2d", { willReadFrequently: true });
     const tick = () => {
@@ -266,7 +276,7 @@ async function startCam() {
       requestAnimationFrame(tick);
     };
     tick();
-  } catch (e) { stopCam(); toast("Camera failed to start (" + (e.name || e.message) + "). Check BlinQ's camera permission in settings, or tap 'Take photo to scan'"); }
+  } catch (e) { stopCam(); $("camhint").textContent = "The camera could not start (" + (e.name || e.message) + "). Allow the camera for BlinQ in Settings, or use Take photo or From gallery below."; }
 }
 const decodeFile = async (e) => {
   const f = e.target.files[0]; if (!f) return;
@@ -335,7 +345,11 @@ const IC = {
   clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
 };
 const ic = (n, s = 22) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
-const avatar = (v, name, big) => v?.photo ? `<img class="av${big ? " big" : ""}" src="${esc(v.photo)}">` : `<div class="av${big ? " big" : ""}">${esc((name || "?")[0] || "?")}</div>`;
+const avatar = (v, name, big) => {
+  const k = (big ? " big" : "") + (v?.g ? " grp" : v?.b ? " bro" : "");
+  return v?.photo ? `<img class="av${k}" src="${esc(v.photo)}">` : `<div class="av${k}">${v?.g || v?.b ? ic(v.g ? "groups" : "bcast", big ? 44 : 26) : esc((name || "?")[0] || "?")}</div>`;
+};
+const kindIcon = (v) => (v?.g ? `<span class="ki">${ic("groups", 14)}</span>` : v?.b ? `<span class="ki">${ic("bcast", 14)}</span>` : "");
 const fmt = (ts) => { const d = new Date(ts); return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString([], { day: "numeric", month: "short" }); };
 
 const TABS = [["list", "chats", "Chats", "Chats"], ["grp", "groups", "Groups", "Groups"], ["bro", "bcast", "Broadcasts", "Broadcasts"], ["you", "you", "You", "You"]];
@@ -364,7 +378,7 @@ function renderList() {
     .map(([id, v]) => ({ id, v, m: chat(id).at(-1) }))
     .filter(({ v, m }) => !f || v.name.toLowerCase().includes(f) || m?.x.toLowerCase().includes(f))
     .sort((a, b) => !!b.v.pin - !!a.v.pin || (b.m?.t || 0) - (a.m?.t || 0))
-    .map(({ id, v, m }) => `<div class="row${selChats.has(id) ? " sel" : ""}" data-id="${esc(id)}">${avatar(v, v.name)}<div class="rt"><div class="rn"><b>${v.pin ? "📌 " : ""}${v.fav ? "⭐ " : ""}${esc(v.name)}${v.state === "pending" ? esc(" " + tr("(request)")) : ""}</b><small>${m ? fmt(m.t) : ""}</small></div><div class="rn"><small class="pv">${v.dr && cur !== id ? `<span class="dft">Draft:</span> ${esc(v.dr)}` : (m?.o && !m.d ? ic(m.q ? "clock" : "check", 12) + " " : "") + (v.g && m?.u ? esc(memName(v, m.u)) + ": " : "") + esc(m ? tr(m.x) : "")}</small>${v.mute ? ic("bell", 14) : ""}${v.ur ? `<span class="bdg">${v.ur > 99 ? "99+" : v.ur}</span>` : ""}</div></div></div>`);
+    .map(({ id, v, m }) => `<div class="row${selChats.has(id) ? " sel" : ""}" data-id="${esc(id)}">${avatar(v, v.name)}<div class="rt"><div class="rn"><b>${kindIcon(v)}${v.pin ? "📌 " : ""}${v.fav ? "⭐ " : ""}${esc(v.name)}${v.state === "pending" ? esc(" " + tr("(request)")) : ""}</b><small>${m ? fmt(m.t) : ""}</small></div><div class="rn"><small class="pv">${v.dr && cur !== id ? `<span class="dft">Draft:</span> ${esc(v.dr)}` : (m?.o && !m.d ? ic(m.q ? "clock" : "check", 12) + " " : "") + (v.g && m?.u ? esc(memName(v, m.u)) + ": " : "") + esc(m ? tr(m.x) : "")}</small>${v.mute ? ic("bell", 14) : ""}${v.ur ? `<span class="bdg">${v.ur > 99 ? "99+" : v.ur}</span>` : ""}</div></div></div>`);
   $("rows").innerHTML = rows.join("") || `<p class="empty">${esc(tr(showArch ? "Archive is empty" : "No chats yet. Tap + to add a contact."))}</p>`;
   document.querySelectorAll("#rows .row").forEach((r) => (r.onclick = () => { if (lpDone) { lpDone = false; return; } selChats.size ? toggleChat(r.dataset.id) : openChat(r.dataset.id); }));
 }
@@ -434,7 +448,7 @@ function renderYou() {
 <div class="prof">${about ? `<div class="note">${esc(about)}</div>` : ""}<div id="yav">${avatar({ photo: pref("photo", "") }, name, 1)}</div><h2>${esc(name)}</h2><small id="idl">${myHandle() ? "@" + esc(myHandle()) : "ID: " + esc(me.id.slice(0, 8)) + "…"}</small></div><div id="ym"></div>`;
   $("ys").onclick = () => { $("ysq").hidden = !$("ysq").hidden; $("ysq").value = ""; youMenu(""); };
   $("ysq").oninput = (e) => youMenu(e.target.value);
-  $("yq").onclick = () => { show("add"); drawQR(); };
+  $("yq").onclick = () => openAdd(false);
   $("ye").onclick = $("yav").onclick = () => openPg("edit");
   $("idl").onclick = copyId; youMenu("");
 }
@@ -493,6 +507,8 @@ const PG = {
     card(b, [{ i: "bell", l: "Show notifications", v: onM === "1" ? "On" : "Off", f: () => { setPref("nm", onM === "1" ? "0" : "1"); refreshPg(); } }, tone("tone", "Message sound"), { l: "Reaction notifications", v: yes("rm", "0") ? "On" : "Off", f: () => flip("rm", "0") }]);
     b.insertAdjacentHTML("beforeend", '<h4 class="sec">Group notifications</h4>');
     card(b, [{ l: "Show notifications", v: yes("ng", "1") ? "On" : "Off", f: () => flip("ng", "1") }, tone("tg", "Group sound"), { l: "Reaction notifications", v: yes("rg", "1") ? "On" : "Off", f: () => flip("rg", "1") }]);
+    b.insertAdjacentHTML("beforeend", '<h4 class="sec">Broadcast notifications</h4>');
+    card(b, [{ l: "Show notifications", v: yes("nb", "1") ? "On" : "Off", f: () => flip("nb", "1") }, tone("tb", "Broadcast sound")]);
     b.insertAdjacentHTML("beforeend", '<h4 class="sec">Other</h4>');
     card(b, [{ l: "Sent sound", v: pref("sndsent", "1") === "1" ? "On" : "Off", f: () => { setPref("sndsent", pref("sndsent", "1") === "1" ? "0" : "1"); refreshPg(); } }, { l: "Push notifications", v: pushStatus(), f: pushToggle }]);
   }],
@@ -527,17 +543,15 @@ const PG = {
 function openPg(k) { curPg = k; const [[b, e], fn] = PG[k]; $("pgt").textContent = t(b, e); $("pgb").innerHTML = ""; fn($("pgb")); show("pg"); }
 const refreshPg = () => curPg && openPg(curPg);
 
-$("dotsb").onclick = () => sheet([[showArch ? t("Chats", "Chats") : t("Archived chats", "Archived chats"), () => { showArch = !showArch; renderList(); }], [t("Add contact", "Add contact"), () => { show("add"); drawQR(); }], ["New group", () => newGroupPanel("g")]]);
-$("scanb").onclick = () => { show("add"); drawQR(); startCam(); };
-$("addb").onclick = () => { show("add"); drawQR(); };
+$("dotsb").onclick = () => sheet([[showArch ? t("Chats", "Chats") : t("Archived chats", "Archived chats"), () => { showArch = !showArch; renderList(); }], [t("Add contact", "Add contact"), () => openAdd(false)], ["New group", () => newGroupPanel("g")]]);
+$("scanb").onclick = () => openAdd(false);
+$("addb").onclick = () => openAdd(true);
 $("sq").oninput = renderList;
 $("csb").onclick = () => { $("csq").hidden = !$("csq").hidden; $("csq").value = ""; renderMsgs(); };
 $("csq").oninput = renderMsgs;
 $("menu").onclick = chatMenu;
 $("msgs").onclick = (e) => { const b = e.target.closest(".b"); if (b) msgMenu(b.dataset.i); };
 $("rbx").onclick = () => { replyTo = null; $("rb").hidden = true; };
-$("myname").onchange = (e) => { setMyName(e.target.value.trim()); drawQR(); };
-$("cam").onclick = startCam;
 $("back").onclick = () => { cur = null; show("list"); };
 $("back2").onclick = () => { stopCam(); show("list"); };
 $("pgback").onclick = () => goBack();
@@ -546,6 +560,7 @@ $("inp").onkeydown = (e) => { if (e.key === "Enter") send(); };
 $("acc").onclick = () => { saveContact(cur, { state: "ok" }); $("req").hidden = true; sendProfile(cur); };
 $("blk").onclick = $("rlb").onclick = () => { saveContact(cur, { state: "blocked", relink: 0 }); cur = null; show("list"); };
 $("rl").onclick = () => reconnect(cur);
+$("chacc").onclick = () => acceptChannel(cur); $("chdec").onclick = () => declineChannel(cur);
 
 // ---- v0.4.0: নিরাপত্তা ----
 const DIS = { 3600: "1 hour", 86400: "1 day", 604800: "7 days" };
@@ -627,9 +642,9 @@ function beep(notes, vol = 0.18) {
     });
   } catch {}
 }
-const isGroup = (id) => !!contacts()[id]?.g;
-const showOn = (id) => (isGroup(id) ? pref("ng", "1") : pref("nm", pref("snd", "1"))) === "1";
-const playRecv = (id) => showOn(id) && beep(TONES[isGroup(id) ? pref("tg", pref("tone", "chime")) : pref("tone", "chime")] || TONES.chime);
+const isGroup = (id) => !!contacts()[id]?.g, isChan = (id) => !!contacts()[id]?.ch;
+const showOn = (id) => (isChan(id) ? pref("nb", "1") : isGroup(id) ? pref("ng", "1") : pref("nm", pref("snd", "1"))) === "1";
+const playRecv = (id) => showOn(id) && beep(TONES[isChan(id) ? pref("tb", pref("tone", "chime")) : isGroup(id) ? pref("tg", pref("tone", "chime")) : pref("tone", "chime")] || TONES.chime);
 const playSent = () => pref("sndsent", "1") === "1" && beep([[1046, 0]], 0.08);
 
 const applyIns = () => { try { const [a, b] = window.BlinqNative.insets().split(","); const r = document.documentElement.style; r.setProperty("--sat", a + "px"); r.setProperty("--sab", b + "px"); } catch {} };
@@ -1093,6 +1108,19 @@ function paintV() {
 function tickV() { paintV(); if (vp?.playing) requestAnimationFrame(tickV); }
 
 // ---- v0.12.0: groups and broadcast lists (client-side fan-out, no server state) ----
+const okPhoto = (s, n) => typeof s === "string" && s.length <= n && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(s);
+function pickPhoto(px, cb) {
+  const i = document.createElement("input"); i.type = "file"; i.accept = "image/*";
+  i.onchange = async () => {
+    const f = i.files[0]; if (!f) return;
+    try {
+      const bmp = await createImageBitmap(f), s = Math.min(bmp.width, bmp.height), c = document.createElement("canvas"); c.width = c.height = px;
+      const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, px, px);
+      let q = 0.85, d = c.toDataURL("image/jpeg", q); while (d.length > 22000 && q > 0.4) d = c.toDataURL("image/jpeg", (q -= 0.08)); cb(d);
+    } catch { toast("Couldn't read that photo"); }
+  };
+  i.click();
+}
 const MAXG = 10, isG = (id) => /^g[0-9a-f]{16}$/.test(id), isB = (id) => /^b[0-9a-f]{16}$/.test(id);
 const hue = (s) => `hsl(${[...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7)} 65% 68%)`;
 const nameOf = (id) => contacts()[id]?.name || "Someone";
@@ -1108,14 +1136,15 @@ async function ensureSession(id, ik) {
 }
 async function gtx(gid, obj) {
   const c = contacts()[gid]; if (!c) throw new Error("Group not found");
-  const targets = c.mem.filter((x) => x.id !== me.id), body = c.g ? { ...obj, g: gid } : obj; let ok = 0, bad = 0;
+  if (c.ch && c.own !== me.id) throw new Error("Only the owner can post in this channel");
+  const targets = c.mem.filter((x) => x.id !== me.id && x.st !== "no"), body = c.g ? { ...obj, g: gid } : c.ch ? { ...obj, cn: gid } : obj; let ok = 0, bad = 0;
   for (const x of targets) { try { if (c.g) await ensureSession(x.id, x.ik); await tx1(x.id, body); ok++; } catch { bad++; } }
   if (!ok && targets.length) throw new Error("Couldn't reach anyone");
   if (bad) toast(`Not delivered to ${bad} of ${targets.length}`);
 }
 const tx = (id, obj) => (isG(id) || isB(id) ? gtx(id, obj) : tx1(id, obj));
 async function pushState(gid, extra = []) {
-  const c = contacts()[gid], st = { k: "gu", g: gid, nm: c.name, mem: c.mem, adm: c.adm, ver: c.ver };
+  const c = contacts()[gid], st = { k: "gu", g: gid, nm: c.name, mem: c.mem, adm: c.adm, ver: c.ver, p: c.photo || "" };
   for (const id of [...c.mem.map((x) => x.id), ...extra]) { if (id === me.id) continue; try { await ensureSession(id, c.mem.find((x) => x.id === id)?.ik); await tx1(id, st); } catch {} }
 }
 function gotGu(f, p, c) {
@@ -1123,12 +1152,13 @@ function gotGu(f, p, c) {
   const mem = cleanMem(p.mem), adm = (Array.isArray(p.adm) ? p.adm : []).filter((x) => mem.some((y) => y.id === x)).slice(0, 3), nm = String(p.nm || "Group").slice(0, 40), ver = p.ver | 0, g = contacts()[gid];
   if (!g) {
     if (c?.state !== "ok" || !mem.some((x) => x.id === me.id) || !adm.includes(f)) return;
-    saveContact(gid, { name: nm, state: "ok", g: 1, mem, adm, ver }); addMsg(gid, sys(`${nameOf(f)} added you to “${nm}”`)); playRecv(gid); bump(gid); return;
+    saveContact(gid, { name: nm, state: "ok", g: 1, mem, adm, ver, ...(okPhoto(p.p, 24000) && { photo: p.p }) }); addMsg(gid, sys(`${nameOf(f)} added you to “${nm}”`)); playRecv(gid); bump(gid); return;
   }
   if (!g.adm.includes(f) || ver <= (g.ver || 0)) return;
   if (!mem.some((x) => x.id === me.id)) { saveContact(gid, { left: 1, ver }); addMsg(gid, sys("You were removed from this group")); return; }
   const added = mem.filter((x) => !g.mem.some((y) => y.id === x.id)), gone = g.mem.filter((x) => !mem.some((y) => y.id === x.id));
-  saveContact(gid, { name: nm, mem, adm, ver });
+  saveContact(gid, { name: nm, mem, adm, ver, ...(okPhoto(p.p, 24000) ? { photo: p.p } : p.p === "" ? { photo: "" } : {}) });
+  if (p.p && p.p !== g.photo) addMsg(gid, sys(`${nameOf(f)} changed the group photo`));
   if (nm !== g.name) addMsg(gid, sys(`${nameOf(f)} renamed the group to “${nm}”`));
   added.forEach((x) => addMsg(gid, sys(`${x.id === me.id ? "You were" : (x.n || "Someone") + " was"} added`)));
   gone.forEach((x) => addMsg(gid, sys(`${memName(g, x.id)} was removed`)));
@@ -1151,7 +1181,7 @@ function renderGroupsTab(kind = "g") {
   const id = kind === "g" ? "grp" : "bro", name = kind === "g" ? "Groups" : "Broadcasts";
   const items = Object.entries(contacts()).filter(([, c]) => (kind === "g" ? c.g : c.b)).sort((a, b) => (chat(b[0]).at(-1)?.t || 0) - (chat(a[0]).at(-1)?.t || 0));
   $(id).innerHTML = `<div class="top"><span></span><button class="cb pr" id="${id}-new">${ic("plus")}</button></div><h1>${name}</h1><div class="grows" id="${id}-rows"></div>`;
-  $(`${id}-rows`).innerHTML = items.length ? items.map(([gid, c]) => { const m = chat(gid).at(-1); return `<div class="row" data-id="${esc(gid)}">${avatar(c, c.name)}<div class="rt"><div class="rn"><b>${esc(c.name)}</b><small>${m ? fmt(m.t) : ""}</small></div><small>${c.v ? "" : ""}${esc(m ? m.x : kind === "g" ? c.mem.length + " members" : c.mem.length + " recipients")}</small></div></div>`; }).join("") : `<p class="empty">No ${kind === "g" ? "groups" : "broadcast lists"} yet. Tap + to create one.</p>`;
+  $(`${id}-rows`).innerHTML = items.length ? items.map(([gid, c]) => { const m = chat(gid).at(-1); return `<div class="row" data-id="${esc(gid)}">${avatar(c, c.name)}<div class="rt"><div class="rn"><b>${kindIcon(c)}${esc(c.name)}</b><small>${m ? fmt(m.t) : ""}</small></div><small>${c.v ? "" : ""}${esc(m ? m.x : kind === "g" ? c.mem.length + " members" : c.mem.length + " recipients")}</small></div></div>`; }).join("") : `<p class="empty">No ${kind === "g" ? "groups" : "broadcast lists"} yet. Tap + to create one.</p>`;
   document.querySelectorAll(`#${id}-rows .row`).forEach((r) => (r.onclick = () => openChat(r.dataset.id)));
   $(`${id}-new`).onclick = () => newGroupPanel(kind);
 }
@@ -1160,7 +1190,7 @@ function newGroupPanel(kind, gid) {
   const list = Object.entries(contacts()).filter(([id, c]) => !c.g && !c.b && c.state === "ok" && peerIk(id) && !have.includes(id));
   if (!list.length) return toast(gid ? "No more contacts to add" : "Add some contacts first");
   const sel = new Set(), p = $("fw"), room = MAXG - (gid ? have.length : 1);
-  p.innerHTML = `<header><button id="fwx">✕</button><b>${gid ? "Add " + (kind === "g" ? "members" : "recipients") : kind === "g" ? "New group" : "New broadcast list"}</b><button id="fwgo" disabled>${gid ? "Add" : "Create"}</button></header>${gid ? "" : `<div style="padding:8px 16px"><input id="gnm" style="width:100%" maxlength="40" placeholder="${kind === "g" ? "Group name" : "List name (optional)"}"></div>`}<small style="padding:0 16px">Select up to ${room} contacts</small><div id="gl"></div>`;
+  p.innerHTML = `<header><button id="fwx">✕</button><b>${gid ? "Add " + (kind === "g" ? "members" : "recipients") : kind === "g" ? "New group" : "New broadcast channel"}</b><button id="fwgo" disabled>${gid ? "Add" : "Create"}</button></header>${gid ? "" : `<div style="padding:8px 16px"><input id="gnm" style="width:100%" maxlength="40" placeholder="${kind === "g" ? "Group name" : "Channel name (optional)"}"></div>`}<small style="padding:0 16px">Select up to ${room} contacts</small><div id="gl"></div>`;
   const draw = () => { $("gl").innerHTML = list.map(([id, c]) => `<div class="row${sel.has(id) ? " on" : ""}" data-id="${esc(id)}">${avatar(c, c.name)}<div class="rt"><b>${esc(c.name)}</b></div>${sel.has(id) ? ic("check", 20) : ""}</div>`).join(""); $("fwgo").disabled = !sel.size; };
   draw(); p.hidden = false;
   p.onclick = (e) => {
@@ -1176,17 +1206,47 @@ async function createGroup(kind, name, ids) {
     const mem = [{ id: me.id, ik: myIk(), n: myName() || "Me" }, ...ids.map((id) => ({ id, ik: peerIk(id), n: contacts()[id].name }))];
     saveContact(gid, { name, state: "ok", g: 1, mem, adm: [me.id], ver: 1 }); addMsg(gid, sys(`You created group “${name}”`)); openChat(gid);
     pushState(gid);
-  } else { saveContact(gid, { name: name || "Broadcast list", state: "ok", b: 1, mem: ids.map((id) => ({ id, n: contacts()[id].name })), ver: 1 }); openChat(gid); }
+  } else { saveContact(gid, { name: name || "Broadcast channel", state: "ok", b: 1, ch: 1, own: me.id, mem: ids.map((id) => ({ id, n: contacts()[id].name, st: "inv" })), ver: 1 }); addMsg(gid, sys("Channel created. People can read it after they accept.")); openChat(gid); pushChannel(gid); }
+}
+// Broadcast channel: the owner posts, members accept an invitation and can only read.
+async function pushChannel(id, only) {
+  const c = contacts()[id], st = { k: "bu", cn: id, nm: c.name, ver: c.ver, p: c.photo || "" };
+  for (const x of c.mem.filter((y) => (only ? only.includes(y.id) : y.st !== "no"))) { try { await tx1(x.id, st); } catch {} }
+}
+const isRecipient = (c) => !!(c?.ch && c.own !== me.id);
+function acceptChannel(id) {
+  const c = contacts()[id]; saveContact(id, { st: "ok" }); addMsg(id, sys("You joined this channel"));
+  tx1(c.own, { k: "br", cn: id, y: 1 }).catch((e) => toast("Couldn't tell the owner: " + e.message)); openChat(id);
+}
+function declineChannel(id) { const c = contacts()[id]; tx1(c.own, { k: "br", cn: id, y: 0 }).catch(() => {}); deleteGroup(id); }
+async function gotChannel(f, p, k, c) {
+  const id = p.cn, ch = contacts()[id];
+  if (id !== undefined && !isB(id)) return;
+  if (k === "bu") {
+    if (!isB(id)) return;
+    if (!ch) { if (c?.state !== "ok" || p.rm) return; saveContact(id, { name: String(p.nm || "Channel").slice(0, 40), state: "ok", b: 1, ch: 1, own: f, st: "inv", ver: p.ver | 0, mem: [], ...(okPhoto(p.p, 24000) && { photo: p.p }) }); addMsg(id, sys(`${nameOf(f)} invited you to this channel`)); playRecv(id); bump(id); }
+    else if (ch.own === f && p.rm) { saveContact(id, { left: 1 }); addMsg(id, sys("You were removed from this channel")); }
+    else if (ch.own === f && (p.ver | 0) > (ch.ver || 0)) saveContact(id, { name: String(p.nm || ch.name).slice(0, 40), ver: p.ver | 0, ...(okPhoto(p.p, 24000) ? { photo: p.p } : p.p === "" ? { photo: "" } : {}) });
+  } else if (k === "br") {
+    if (ch?.own !== me.id || !ch.mem.some((x) => x.id === f)) return;
+    saveContact(id, { mem: ch.mem.map((x) => (x.id === f ? { ...x, st: p.y ? "ok" : "no" } : x)) }); addMsg(id, sys(`${nameOf(f)} ${p.y ? "joined" : "declined"}`));
+  } else if (ch && ch.own === f && ch.st === "ok" && !ch.left) {
+    if (k === "m") { addMsg(id, { i: isMsgId(p.i) ? p.i : uid(), o: 0, u: f, x: String(p.x), t: Date.now(), ...quoted(p.r), ...(p.fw && { fw: 1 }) }); if (!ch.mute) playRecv(id); bump(id); }
+    else if (k === "del") patchMsg(id, p.i, (x) => { if (x.u === f) { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: GONE, d: 1, re: {} }); } });
+    else if (k === "mc") await gotChunk(f, p, id);
+    else if (k === "cc") gotCard(f, p, id);
+  }
+  cur === id ? openChat(id) : $("list").hidden || renderList(); if (!$("bro").hidden) renderGroupsTab("b");
 }
 async function addMembersTo(gid, ids) {
-  const c = contacts()[gid], add = ids.map((id) => ({ id, ik: peerIk(id), n: contacts()[id].name }));
+  const c = contacts()[gid], add = ids.map((id) => ({ id, ik: peerIk(id), n: contacts()[id].name, ...(c.ch && { st: "inv" }) }));
   if (c.mem.length + add.length > MAXG) return toast(`Up to ${MAXG} members for now`);
-  saveContact(gid, { mem: [...c.mem, ...add], ver: (c.ver || 0) + 1 }); if (c.g) { addMsg(gid, sys(`You added ${add.map((x) => x.n).join(", ")}`)); pushState(gid); }
+  saveContact(gid, { mem: [...c.mem, ...add], ver: (c.ver || 0) + 1 }); if (c.g) { addMsg(gid, sys(`You added ${add.map((x) => x.n).join(", ")}`)); pushState(gid); } else if (c.ch) pushChannel(gid, ids);
   openGroupInfo(gid);
 }
 function removeMember(gid, id) {
   const c = contacts()[gid], who = memName(c, id);
-  saveContact(gid, { mem: c.mem.filter((x) => x.id !== id), ver: (c.ver || 0) + 1 }); if (c.g) { addMsg(gid, sys(`You removed ${who}`)); pushState(gid, [id]); }
+  saveContact(gid, { mem: c.mem.filter((x) => x.id !== id), ver: (c.ver || 0) + 1 }); if (c.ch) tx1(id, { k: "bu", cn: gid, rm: 1 }).catch(() => {}); if (c.g) { addMsg(gid, sys(`You removed ${who}`)); pushState(gid, [id]); }
   openGroupInfo(gid);
 }
 async function leaveGroup(gid) {
@@ -1196,12 +1256,12 @@ async function leaveGroup(gid) {
 }
 function deleteGroup(gid) { const all = contacts(); delete all[gid]; localStorage.setItem("blinq.d.c", JSON.stringify(all)); localStorage.removeItem("blinq.d.m." + gid); cur = null; show("list"); }
 function openGroupInfo(id) {
-  const c = contacts()[id], b = $("infob"); cur = id; const adm = c.b || (c.adm?.includes(me.id) && !c.left), word = c.g ? "members" : "recipients";
-  b.innerHTML = `<div class="prof">${avatar(c, c.name, 1)}<h2>${esc(c.name)}</h2><small>${c.g ? "Group" : "Broadcast list"} · ${c.mem.length} ${word}</small></div><div class="tiles"><button id="i-s">${ic("search")}<span>Search</span></button><button id="i-m">${ic("bell")}<span>${c.mute ? "Unmute" : "Mute"}</span></button></div>`;
+  const c = contacts()[id], b = $("infob"); cur = id; const adm = c.b ? !isRecipient(c) : c.adm?.includes(me.id) && !c.left, word = c.g ? "members" : "recipients";
+  b.innerHTML = `<div class="prof">${avatar(c, c.name, 1)}<h2>${esc(c.name)}</h2><small>${c.g ? "Group" : c.ch ? "Broadcast channel" : "Broadcast list"} · ${isRecipient(c) ? "by " + esc(nameOf(c.own)) : c.mem.length + " " + word}</small></div><div class="tiles"><button id="i-s">${ic("search")}<span>Search</span></button><button id="i-m">${ic("bell")}<span>${c.mute ? "Unmute" : "Mute"}</span></button></div>`;
   card(b, [{ i: "image", l: "Media", v: String(chat(id).filter((m) => m.mt === "img" && !m.d).length), f: () => openPg("media") }, { i: "star", l: "Starred", v: String(chat(id).filter((m) => m.st).length), f: () => openPg("starred") }, { i: "palette", l: "Chat theme", f: () => wpMenu(id) }]);
-  card(b, c.mem.map((x) => ({ l: memName(c, x.id), v: c.adm?.includes(x.id) ? "Admin" : "", f: adm && x.id !== me.id ? () => sheet([["Remove", () => removeMember(id, x.id)]]) : undefined })));
-  card(b, [...(adm ? [{ l: "Add " + word, f: () => newGroupPanel(c.g ? "g" : "b", id) }, { l: "Rename", f: () => { const n = prompt("New name", c.name); if (n?.trim()) { saveContact(id, { name: n.trim().slice(0, 40), ver: (c.ver || 0) + 1 }); if (c.g) pushState(id); openGroupInfo(id); } } }] : []), { l: "Clear chat", f: () => confirm("Clear this chat?") && (chat(id).forEach((x) => x.mid && mdel("m:" + x.mid)), saveChat(id, []), openGroupInfo(id)) }]);
-  card(b, [...(c.g && !c.left ? [{ l: "Leave group", f: () => confirm("Leave this group?") && leaveGroup(id) }] : []), ...(c.left || c.b ? [{ l: "Delete " + (c.g ? "group" : "list"), f: () => confirm("Delete it from this phone?") && deleteGroup(id) }] : [])]);
+  if (c.mem.length) card(b, c.mem.map((x) => ({ l: memName(c, x.id), v: c.ch ? { inv: "Invited", ok: "Joined", no: "Declined" }[x.st] || "" : c.adm?.includes(x.id) ? "Admin" : "", f: adm && x.id !== me.id ? () => sheet([["Remove", () => removeMember(id, x.id)]]) : undefined })));
+  card(b, [...(adm ? [{ l: "Add " + word, f: () => newGroupPanel(c.g ? "g" : "b", id) }, { l: "Rename", f: () => { const n = prompt("New name", c.name); if (n?.trim()) { saveContact(id, { name: n.trim().slice(0, 40), ver: (c.ver || 0) + 1 }); if (c.g) pushState(id); else if (c.ch) pushChannel(id); openGroupInfo(id); } } }, { l: c.photo ? "Change photo" : "Add photo", f: () => pickPhoto(192, (d) => { saveContact(id, { photo: d, ver: (c.ver || 0) + 1 }); if (c.g) pushState(id); else if (c.ch) pushChannel(id); openGroupInfo(id); }) }, ...(c.photo ? [{ l: "Remove photo", f: () => { saveContact(id, { photo: "", ver: (c.ver || 0) + 1 }); if (c.g) pushState(id); else if (c.ch) pushChannel(id); openGroupInfo(id); } }] : [])] : []), { l: "Clear chat", f: () => confirm("Clear this chat?") && (chat(id).forEach((x) => x.mid && mdel("m:" + x.mid)), saveChat(id, []), openGroupInfo(id)) }]);
+  card(b, [...(c.g && !c.left ? [{ l: "Leave group", f: () => confirm("Leave this group?") && leaveGroup(id) }] : []), ...(isRecipient(c) && !c.left ? [{ l: "Leave channel", f: () => confirm("Leave this channel?") && (c.st === "ok" && tx1(c.own, { k: "br", cn: id, y: 0 }).catch(() => {}), deleteGroup(id)) }] : []), ...(c.left || (c.b && !isRecipient(c)) ? [{ l: "Delete " + (c.g ? "group" : c.ch ? "channel" : "list"), f: () => confirm("Delete it from this phone?") && (c.ch && !isRecipient(c) && c.mem.forEach((x) => tx1(x.id, { k: "bu", cn: id, rm: 1 }).catch(() => {})), deleteGroup(id)) }] : [])]);
   $("i-s").onclick = () => { openChat(id); $("csq").hidden = false; $("csq").focus(); };
   $("i-m").onclick = () => muteMenu(id, c);
   show("info");
@@ -1253,7 +1313,6 @@ function pushToggle() {
     if (first === "restored" && accountType() === "permanent") setPref("rekey", JSON.stringify(Object.entries(contacts()).filter(([, c]) => c.state === "ok" && !c.g && !c.b).map(([id]) => id)));
   }
   me = await loadOrCreateIdentity(); await initSignal();
-  $("myname").value = myName();
   connect(me, onMsg, (s) => ($("st").textContent = /^Disconnected/.test(s) ? "Offline" : ""), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); rekey(); retryInbox(); });
   applyLang(); syncBar(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); lock();
   const autoSync = () => syncNow(me).catch(() => {});
