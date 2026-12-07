@@ -1,5 +1,14 @@
 # পরিবর্তনের তালিকা
 
+## v0.15.0 — প্রোফাইল, সেটিংস ও চ্যাট লিস্ট
+- সিঙ্ক এখন দুই দিকে: অন্য ফোনের নতুন কন্টাক্ট নেমে আসে; Contact sync স্ক্রিনে কন্টাক্টের সংখ্যা, শেষ আপলোড/ডাউনলোড, এরর ও Sync now
+- প্রোফাইল ছবি ২৫৬×২৫৬ (আগে ৯৬×৯৬, ঝাপসা); ছবির নিচে @username (Private-এ শুধু এই ফোনে)
+- স্ক্রিনের বাঁ কিনারা থেকে সোয়াইপ করলে Back
+- সেটিংসে বাছাই এখন আলাদা পেজে (নিচের মেনুর বদলে); নোটিফিকেশন Message ও Group-এ ভাগ, সাথে Reaction notifications
+- চ্যাট লিস্টে চেপে ধরলে সিলেক্ট: Pin, Mute, Favourite, Delete, Archive, Mark as read; Pin ও Favourite এখন আলাদা
+- Permanent অ্যাকাউন্টে Log out; Connected/Disconnected-এর জায়গায় শুধু নেট না থাকলে "Offline"
+- মেসেজে ডাবল ট্যাপে ❤️
+
 ## v0.14.0 — অ্যাকাউন্ট, সিঙ্ক ও লগইন
 - নতুন লগইন পেজ: username, পাসওয়ার্ড, Forgot password, Create an account, Private account
 - Private ও Permanent অ্যাকাউন্ট, এনক্রিপ্টেড ব্যাকআপ ফাইল, username অ্যাকাউন্ট ও recovery key
