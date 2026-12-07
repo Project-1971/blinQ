@@ -25,7 +25,7 @@ header button{background:none;color:var(--tx);padding:4px 8px;display:grid;place
 .rt{flex:1;min-width:0}.rn{display:flex;justify-content:space-between;gap:8px}
 .rt small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .av{width:48px;height:48px;border-radius:50%;object-fit:cover;flex:none}
-div.av{display:grid;place-items:center;background:var(--ac);color:#fff;font-weight:700}
+div.av{display:grid;place-items:center;background:var(--ac);color:#fff;font-weight:700}.av.grp,.av.bro{border-radius:28%}div.av.bro{background:#0f766e}.ki{display:inline-flex;vertical-align:-2px;margin-right:4px;color:var(--mu)}#chinv,#rono{padding:10px 12px;background:var(--hd);text-align:center}#chinv button{margin:0 4px}
 .av.big{width:112px;height:112px;font-size:44px}
 small,.empty{color:var(--mu)}.empty{padding:24px}
 #msgs{display:flex;flex-direction:column;gap:6px;padding:12px}
@@ -39,7 +39,9 @@ footer input{flex:1;border-radius:20px;padding:10px 14px}footer button{display:g
 #req,#rb,#warn,#relink{padding:8px 12px;background:var(--hd);text-align:center}#rb{display:flex;justify-content:space-between;align-items:center;color:var(--mu)}
 #warn{background:#7a3b00;color:#fff}
 .pad{padding:16px;display:flex;flex-direction:column;gap:12px;align-items:center}
-#qr{width:240px;height:240px;background:#fff;border-radius:8px}#vid{width:100%;border-radius:8px}
+#qr{width:min(260px,38vh);height:min(260px,38vh);background:#fff;border-radius:8px}#vid{width:100%;aspect-ratio:1;max-height:52vh;object-fit:cover;border-radius:12px;background:#000}
+.seg{display:flex;margin:12px 16px 0;background:var(--fld);border-radius:10px;padding:3px}.seg button{flex:1;background:none;color:var(--mu);padding:8px}.seg .on{background:var(--ac);color:#fff}
+.two{display:flex;gap:10px}.two .btn{background:var(--fld);color:var(--tx)}#camhint{text-align:center}
 #tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--hd);padding:6px 0 calc(6px + max(var(--sab,0px),env(safe-area-inset-bottom,0px)))}
 #tabs button{flex:1;background:none;color:var(--mu);display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;padding:4px 0}#tabs .on{color:var(--acl)}
 #rows .row{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}#rows .row.sel{background:var(--fld)}#lsn{margin-left:6px}.sec{margin:18px 28px 0;color:var(--mu);font-weight:500;font-size:14px}.card{background:var(--hd);border-radius:14px;margin:12px 16px;overflow:hidden}
@@ -140,17 +142,18 @@ footer #snd{touch-action:none;-webkit-user-select:none;user-select:none}
 <input id="csq" class="sq" data-p="Search in chat|Search in chat" hidden>
 <div id="req" hidden><span data-l="Unknown person|Unknown person"></span> <button id="acc" data-l="Accept|Accept"></button> <button id="blk" data-l="Block|Block"></button></div>
 <div id="relink" hidden><span data-l="Messages could not be opened|Messages could not be opened"></span> <button id="rl" data-l="Reconnect|Reconnect"></button> <button id="rlb" data-l="Block|Block"></button></div>
+<div id="chinv" hidden><span>You are invited to this channel. You can read it, not reply.</span><br><button id="chacc">Accept</button><button id="chdec" class="alt">Decline</button></div>
+<div id="rono" hidden>Only the owner can post here.</div>
 <div id="warn" hidden><span data-l="Safety code changed|Safety code changed"></span> <button id="wrs" data-l="Reset|Reset"></button></div>
 <div id="msgs"></div><button id="dn" hidden></button><div id="rb" hidden><span id="rbt"></span><button id="rbx">✕</button></div>
 <div id="rcb" hidden><span class="rdot"></span><b id="rct">0:00</b><span id="rch">‹ Slide to cancel</span><div id="rcl" hidden><button id="rcd"></button><button id="rcp"></button><button id="rcs"></button></div></div>
 <div id="sb" hidden><button id="sbx">✕</button><b id="sbn"></b><button id="sbs"></button><button id="sbf"></button><button id="sbd"></button></div><footer><button id="plus"></button><div class="fld"><input id="inp" data-p="Message|Message"><button id="emo"></button></div><button id="cam2"></button><button id="snd"></button></footer></div>
 <div id="add" hidden><header><button id="back2">←</button><b data-l="Add contact|Add contact"></b></header>
-<div class="pad"><label><span data-l="Your name|Your name"></span> <input id="myname"></label><img id="qr" alt="QR"><small data-l="Ask the other person to scan this QR|Ask the other person to scan this QR"></small>
-<button id="saveqr" data-l="Save / share QR|Save / share QR"></button>
-<button id="cam" data-l="Scan with camera|Scan with camera"></button>
-<label class="btn"><span data-l="Take photo to scan|Take photo to scan"></span><input type="file" id="snap" accept="image/*" capture="environment" hidden></label>
-<label class="btn"><span data-l="From gallery|From gallery"></span><input type="file" id="pick" accept="image/*" hidden></label>
-<video id="vid" playsinline muted hidden></video></div></div>
+<div class="seg"><button id="atq" class="on" data-l="My QR|My QR"></button><button id="ats" data-l="Scan|Scan"></button></div>
+<div class="pad" id="apq"><b id="aname"></b><img id="qr" alt="QR"><small data-l="Ask the other person to scan this QR|Ask the other person to scan this QR"></small><button id="saveqr" data-l="Save / share QR|Save / share QR"></button></div>
+<div class="pad" id="aps" hidden><video id="vid" playsinline muted></video><small id="camhint" data-l="Point the camera at the other person's QR|Point the camera at the other person's QR"></small>
+<div class="two"><label class="btn"><span data-l="Take photo to scan|Take photo to scan"></span><input type="file" id="snap" accept="image/*" capture="environment" hidden></label>
+<label class="btn"><span data-l="From gallery|From gallery"></span><input type="file" id="pick" accept="image/*" hidden></label></div></div></div>
 <div id="pg" hidden><header><button id="pgback">←</button><b id="pgt"></b></header><div id="pgb"></div></div>
 <div id="info" hidden><header><button id="infoback">←</button><b>Contact info</b><button id="infoedit" class="txt">Edit</button></header><div id="infob"></div></div>
 <nav id="tabs"></nav>
