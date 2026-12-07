@@ -42,7 +42,7 @@ footer input{flex:1;border-radius:20px;padding:10px 14px}footer button{display:g
 #qr{width:240px;height:240px;background:#fff;border-radius:8px}#vid{width:100%;border-radius:8px}
 #tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--hd);padding:6px 0 calc(6px + max(var(--sab,0px),env(safe-area-inset-bottom,0px)))}
 #tabs button{flex:1;background:none;color:var(--mu);display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;padding:4px 0}#tabs .on{color:var(--acl)}
-.card{background:var(--hd);border-radius:14px;margin:12px 16px;overflow:hidden}
+#rows .row{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}#rows .row.sel{background:var(--fld)}#lsn{margin-left:6px}.sec{margin:18px 28px 0;color:var(--mu);font-weight:500;font-size:14px}.card{background:var(--hd);border-radius:14px;margin:12px 16px;overflow:hidden}
 .r{display:flex;align-items:center;gap:14px;padding:14px 16px;border-bottom:1px solid var(--bg)}.r:last-child{border:0}
 .r .l{flex:1}.r .v{color:var(--mu);font-size:14px}.r svg:last-child{color:var(--mu)}
 .prof{display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px}.prof h2{margin:4px 0}
@@ -119,7 +119,7 @@ footer #snd{touch-action:none;-webkit-user-select:none;user-select:none}
 #bn small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#bn .av{width:40px;height:40px}
 #ob{position:fixed;inset:0;z-index:8;background:var(--bg);overflow:auto}
 .obw{display:flex;flex-direction:column;gap:12px;max-width:420px;margin:0 auto;padding:calc(24px + max(var(--sat,0px),env(safe-area-inset-top,0px))) 20px calc(24px + max(var(--sab,0px),env(safe-area-inset-bottom,0px)))}
-.obw .obc{display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--hd);color:var(--tx);padding:16px}.obw .obc span,.obw p,.obw small{color:var(--mu)}.obw .alt{background:var(--hd);color:var(--tx)}.obw label{display:flex;gap:8px;align-items:center}
+.obw .obc{display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--hd);color:var(--tx);padding:16px}.obw .obc span,.obw p,.obw small{color:var(--mu)}.obw .alt{background:var(--hd);color:var(--tx)}.obw label{display:flex;gap:8px;align-items:center}.kv{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--fld)}.kv span{color:var(--mu)}.kv b{font-weight:500;text-align:right}
 .obw.lg{box-sizing:border-box;min-height:100%;justify-content:center;gap:1.2vh;padding-top:calc(1.5vh + max(var(--sat,0px),env(safe-area-inset-top,0px)));padding-bottom:calc(1.5vh + max(var(--sab,0px),env(safe-area-inset-bottom,0px)))}
 .lg>*{flex:none;margin:0}.lg input{width:100%;box-sizing:border-box;padding:min(13px,1.7vh) 12px}.lg #go{padding:min(13px,1.7vh)}.lg #go:disabled{opacity:.5}.lg #oberr:empty{display:none}.lg #oberr{color:#ff6b6b;text-align:center}
 .lgh{display:flex;flex-direction:column;align-items:center}.lgh img{width:min(88px,10vh);height:min(88px,10vh);border-radius:22%}.lgh h2{margin:.5vh 0 0}
@@ -133,6 +133,7 @@ footer #snd{touch-action:none;-webkit-user-select:none;user-select:none}
 <div id="bn" hidden></div>
 <div id="splash"><img src="./assets/splash.png" alt=""></div>
 <div id="list" class="tab"><div class="top"><button class="cb" id="dotsb"></button><span id="st"></span><button class="cb" id="scanb"></button><button class="cb pr" id="addb"></button></div>
+<div class="top" id="lsb" hidden><button class="cb" id="lsx">✕</button><b id="lsn"></b><span></span><button class="cb" id="lsp"></button><button class="cb" id="lsm"></button><button class="cb" id="lsf"></button><button class="cb" id="lsd"></button><button class="cb" id="lsa"></button></div>
 <h1 id="ltitle"></h1><input id="sq" class="sq" data-p="Search|Search"><div class="chips" id="chips"></div><div id="rows"></div></div>
 <div id="grp" class="tab" hidden></div><div id="bro" class="tab" hidden></div><div id="you" class="tab" hidden></div>
 <div id="chat" hidden><header><button id="back">←</button><div class="chav" id="chav"></div><div class="ct" id="chhd"><b id="cname"></b><small id="cabout"></small></div><button id="csb"></button><button id="menu"></button></header>
