@@ -3,7 +3,7 @@ import { signedCall, lockBox, openBox } from "./cloud.js";
 import { contacts, pref, setPref } from "./data.js";
 
 const MAX = 700 * 1024;
-const PREFS = ["about", "photo", "theme", "wp", "nop", "tone", "snd", "sndsent", "v.n", "v.p", "v.a"];
+const PREFS = ["handle", "about", "photo", "theme", "wp", "nop", "tone", "snd", "sndsent", "v.n", "v.p", "v.a"];
 const CONTACT_ID = /^([A-Za-z0-9_-]{43}|[gb][0-9a-f]{16})$/;
 const enc = new TextEncoder();
 const vaultKey = () => { const v = localStorage.getItem("blinq.vk"); return v && Uint8Array.from(atob(v), (c) => c.charCodeAt(0)); };
@@ -47,42 +47,61 @@ async function pull(me, key) {
   return { version: r.version, text: r.data ? new TextDecoder().decode(await openBox(key, r.data)) : null };
 }
 async function push(me, key, base, text) {
-  setPref("trying", await hash(text)); // lets a lost reply be recognised later
   const r = await signedCall("push", me, { base, data: await lockBox(key, enc.encode(text)) });
-  setPref("syncv", r.version); setPref("synced", await hash(text)); setPref("syncat", Date.now());
+  setPref("syncv", r.version); setPref("synced", await hash(text)); setPref("syncat", Date.now()); setPref("syncn", Object.keys(JSON.parse(text).contacts).length);
+}
+// Takes newer data from the server. Nothing local is removed.
+async function down(me, key, remoteWins) {
+  const remote = await pull(me, key); lastPull = Date.now();
+  if (remote.version > +pref("syncv", "0") && remote.text) { merge(JSON.parse(remote.text), remoteWins); setPref("syncdown", Date.now()); }
+  setPref("syncv", remote.version);
+  if (remote.text) setPref("syncn", Object.keys(JSON.parse(remote.text).contacts || {}).length);
+  return remote;
 }
 
-let busy = null;
+let busy = null, lastPull = 0;
 async function run(me, join) {
   const key = vaultKey();
-  if (!key || !pref("user", "") || (pref("syncoff", "") && !join)) return;
-  if (join || !pref("syncv", "")) {
+  if (!key || !pref("user", "")) return;
+  if (join === "signin" || join === "enable" || !pref("syncv", "")) {
     const remote = await pull(me, key);
-    if (remote.text) merge(JSON.parse(remote.text), join === "signin");
+    if (remote.text) { merge(JSON.parse(remote.text), join === "signin"); setPref("syncdown", Date.now()); }
+    lastPull = Date.now();
     await push(me, key, remote.version, serialize()); // also stops an older phone from overwriting
-    setPref("syncoff", "");
     return;
   }
+  if (join === "now" || Date.now() - lastPull > 60000) await down(me, key);
   const text = serialize();
   if ((await hash(text)) === pref("synced", "")) return;
   try { await push(me, key, +pref("syncv", "0"), text); }
   catch (e) {
     if (e.status !== 409) throw e;
-    const remote = await pull(me, key);
-    if (remote.text && (await hash(remote.text)) === pref("trying", "")) { setPref("syncv", remote.version); setPref("synced", pref("trying", "")); }
-    else setPref("syncoff", "1"); // another phone is in charge now
+    await down(me, key); // another phone saved first: take its contacts, then save the merged result
+    await push(me, key, +pref("syncv", "0"), serialize());
   }
 }
-// join: "signin" (fresh phone) or "enable" (turning sync on here).
+const why = (e) => e.status === 413 ? "Data is too large" : e.status === 429 ? "Too many requests. Try again later." : e.status === 404 ? "Account not found on the server" : e instanceof TypeError ? "No connection" : String(e.message || e).slice(0, 100);
+// join: "signin" (fresh phone), "enable" (turning sync on here) or "now" (check the server right away).
 export async function syncNow(me, join) {
   while (busy) await busy.catch(() => {});
   busy = run(me, join);
-  try { await busy; } finally { busy = null; }
+  try { await busy; if (pref("syncerr", "")) setPref("syncerr", ""); }
+  catch (e) { setPref("syncerr", why(e)); throw e; }
+  finally { busy = null; }
 }
-export const forgetSync = () => ["blinq.vk", "blinq.p.syncv", "blinq.p.synced", "blinq.p.trying", "blinq.p.syncat", "blinq.p.syncoff"].forEach((k) => localStorage.removeItem(k));
+export const forgetSync = () => ["blinq.vk", "blinq.p.syncv", "blinq.p.synced", "blinq.p.trying", "blinq.p.syncat", "blinq.p.syncoff", "blinq.p.syncn", "blinq.p.syncdown", "blinq.p.syncerr"].forEach((k) => localStorage.removeItem(k));
+export const syncOn = () => !!vaultKey();
+const when = (t) => (+t ? new Date(+t).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Never");
 export function syncState() {
   if (!vaultKey()) return "Off";
-  if (pref("syncoff", "")) return "Stopped: used on another phone";
-  const t = +pref("syncat", "0");
-  return t ? "On · " + new Date(t).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Waiting";
+  if (pref("syncerr", "")) return "Problem";
+  return +pref("syncat", "0") ? "On · " + when(pref("syncat", "0")) : "Waiting";
 }
+export const syncInfo = () => [
+  ["Contacts on this phone", String(Object.keys(contacts()).filter((id) => !contacts()[id].old).length)],
+  ["Contacts on the server", pref("syncn", "") || "Unknown"],
+  ["Last upload", when(pref("syncat", "0"))],
+  ["Last download", when(pref("syncdown", "0"))],
+  ["Version", pref("syncv", "") || "None"],
+  ...(pref("syncerr", "") ? [["Problem", pref("syncerr", "")]] : []),
+];

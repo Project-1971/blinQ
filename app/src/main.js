@@ -17,7 +17,7 @@ import { loadOrCreateIdentity } from "./identity.js";
 import { connect, RELAY } from "./relay.js";
 import { initSignal, myBundle, myIk, startSession, encrypt, decrypt, safety, resetPeer, peerIk, hasSession } from "./signal.js";
 import { onboarding, backupScreen, accountType, lastBackup, accountBack, username, signupScreen, passwordScreen, deleteScreen, syncScreen } from "./account.js";
-import { syncNow, syncState } from "./sync.js";
+import { syncNow, syncState, syncOn } from "./sync.js";
 import { contacts, saveContact, chat, saveChat, addMsg, patchMsg, myName, setMyName, pref, setPref } from "./data.js";
 
 const $ = (i) => document.getElementById(i);
@@ -34,6 +34,7 @@ let curView = "list", lastMain = "list";
 const MAIN = ["list", "grp", "bro", "you"];
 const show = (v) => {
   for (const x of [...MAIN, "chat", "add", "pg", "info"]) $(x).hidden = x !== v;
+  if (typeof clearSel === "function" && selChats.size) clearSel();
   $("tabs").hidden = !MAIN.includes(v); curView = v; if (MAIN.includes(v)) lastMain = v;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === v));
   if (v === "list") renderList(); if (v === "you") renderYou(); if (v === "grp") renderGroupsTab("g"); if (v === "bro") renderGroupsTab("b");
@@ -153,14 +154,23 @@ async function handle(f, text) {
   if (k === "m") {
     if (!c) saveContact(f, { name: peerName(p.n) || "BlinQ " + f.slice(0, 5), state: "pending" });
     addMsg(f, { i: isMsgId(p.i) ? p.i : uid(), o: 0, x: String(p.x), t: Date.now(), ...(c?.dis && { exp: Date.now() + c.dis * 1000 }), ...quoted(p.r), ...(p.fw && { fw: 1 }) });
-    if (!c?.mute) playRecv(); bump(f);
-  } else if (k === "re") patchMsg(f, p.i, (x) => (x.re = { ...x.re, them: String(p.e).slice(0, 8) }));
+    if (!c?.mute) playRecv(f); bump(f);
+  } else if (k === "re") { patchMsg(f, p.i, (x) => (x.re = { ...x.re, them: String(p.e).slice(0, 8) })); reactNote(f, f, p.i, p.e); }
   else if (k === "del") patchMsg(f, p.i, (x) => { if (!x.o) { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: GONE, d: 1, re: {} }); } });
   else if (k === "dis" && c && [0, 3600, 86400, 604800].includes(p.s)) setDis(f, p.s, false);
   else if (k === "pf") gotProfile(f, p);
   else if (k === "mc") await gotChunk(f, p);
   else if (k === "cc") gotCard(f, p);
   cur === f ? renderMsgs() : $("list").hidden || renderList();
+}
+
+// Someone reacted to one of my messages.
+function reactNote(chatId, who, mid, e) {
+  const c = contacts()[chatId], m = chat(chatId).find((x) => x.i === mid);
+  if (!c || !m?.o || !e || c.mute || pref(c.g ? "rg" : "rm", c.g ? "1" : "0") !== "1") return;
+  if (cur === chatId && curView === "chat" && !document.hidden) return;
+  const n = c.g ? memName(c, who) : c.name;
+  playRecv(chatId); banner(chatId, `${String(n).slice(0, 30)} reacted ${String(e).slice(0, 8)} to your message`);
 }
 
 // Tell the user, then offer the sender a fresh session so that later messages arrive again.
@@ -300,6 +310,9 @@ const IC = {
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.5-2-.6-1.2.2-2.5 1.6-2.5H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="8" cy="10" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="16" cy="10" r="1"/>',
   bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/>',
+  mute: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4M4 4l16 16"/>',
+  pin: '<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>',
+  dots2: '<circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/>',
   storage: '<path d="M8 20V5M8 5L4.5 8.5M8 5l3.5 3.5M16 4v15M16 19l-3.5-3.5M16 19l3.5-3.5"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5M12 17h.01"/>',
   heart: '<path d="M12 20s-8-5-8-10.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8 2.5C20 15 12 20 12 20z"/>',
@@ -347,14 +360,41 @@ function renderList() {
   const f = $("sq").value.toLowerCase();
   $("chips").innerHTML = [["all", "All"], ["unread", "Unread"], ["fav", "Favourites"]].map(([k, l]) => `<button data-f="${k}" class="${lf === k ? "on" : ""}">${l}</button>`).join("");
   $("ltitle").textContent = showArch ? t("Archived", "Archived") : t("Chats", "Chats");
-  const rows = Object.entries(contacts()).filter(([, v]) => v.state !== "blocked" && !!v.arch === showArch).filter(([, v]) => lf === "all" || (lf === "unread" ? v.ur : v.pin))
+  const rows = Object.entries(contacts()).filter(([, v]) => v.state !== "blocked" && !!v.arch === showArch).filter(([, v]) => lf === "all" || (lf === "unread" ? v.ur : v.fav))
     .map(([id, v]) => ({ id, v, m: chat(id).at(-1) }))
     .filter(({ v, m }) => !f || v.name.toLowerCase().includes(f) || m?.x.toLowerCase().includes(f))
     .sort((a, b) => !!b.v.pin - !!a.v.pin || (b.m?.t || 0) - (a.m?.t || 0))
-    .map(({ id, v, m }) => `<div class="row" data-id="${esc(id)}">${avatar(v, v.name)}<div class="rt"><div class="rn"><b>${v.pin ? "📌 " : ""}${esc(v.name)}${v.state === "pending" ? esc(" " + tr("(request)")) : ""}</b><small>${m ? fmt(m.t) : ""}</small></div><div class="rn"><small class="pv">${v.dr && cur !== id ? `<span class="dft">Draft:</span> ${esc(v.dr)}` : (m?.o && !m.d ? ic(m.q ? "clock" : "check", 12) + " " : "") + (v.g && m?.u ? esc(memName(v, m.u)) + ": " : "") + esc(m ? tr(m.x) : "")}</small>${v.mute ? ic("bell", 14) : ""}${v.ur ? `<span class="bdg">${v.ur > 99 ? "99+" : v.ur}</span>` : ""}</div></div></div>`);
+    .map(({ id, v, m }) => `<div class="row${selChats.has(id) ? " sel" : ""}" data-id="${esc(id)}">${avatar(v, v.name)}<div class="rt"><div class="rn"><b>${v.pin ? "📌 " : ""}${v.fav ? "⭐ " : ""}${esc(v.name)}${v.state === "pending" ? esc(" " + tr("(request)")) : ""}</b><small>${m ? fmt(m.t) : ""}</small></div><div class="rn"><small class="pv">${v.dr && cur !== id ? `<span class="dft">Draft:</span> ${esc(v.dr)}` : (m?.o && !m.d ? ic(m.q ? "clock" : "check", 12) + " " : "") + (v.g && m?.u ? esc(memName(v, m.u)) + ": " : "") + esc(m ? tr(m.x) : "")}</small>${v.mute ? ic("bell", 14) : ""}${v.ur ? `<span class="bdg">${v.ur > 99 ? "99+" : v.ur}</span>` : ""}</div></div></div>`);
   $("rows").innerHTML = rows.join("") || `<p class="empty">${esc(tr(showArch ? "Archive is empty" : "No chats yet. Tap + to add a contact."))}</p>`;
-  document.querySelectorAll(".row").forEach((r) => (r.onclick = () => openChat(r.dataset.id)));
+  document.querySelectorAll("#rows .row").forEach((r) => (r.onclick = () => { if (lpDone) { lpDone = false; return; } selChats.size ? toggleChat(r.dataset.id) : openChat(r.dataset.id); }));
 }
+// ---- chat list selection: press and hold ----
+const selChats = new Set(); let lpTimer = null, lpDone = false, lpXY = null;
+const listTop = () => $("list").querySelector(".top:not(#lsb)");
+function clearSel() { selChats.clear(); $("lsb").hidden = true; listTop().hidden = false; }
+function toggleChat(id) { selChats.has(id) ? selChats.delete(id) : selChats.add(id); $("lsn").textContent = selChats.size; $("lsb").hidden = !selChats.size; listTop().hidden = !!selChats.size; renderList(); }
+$("rows").addEventListener("pointerdown", (e) => { const r = e.target.closest(".row"); if (!r) return; lpXY = [e.clientX, e.clientY]; clearTimeout(lpTimer); lpTimer = setTimeout(() => { lpDone = true; if (navigator.vibrate) navigator.vibrate(15); toggleChat(r.dataset.id); }, 450); });
+$("rows").addEventListener("pointermove", (e) => { if (lpXY && Math.hypot(e.clientX - lpXY[0], e.clientY - lpXY[1]) > 10) clearTimeout(lpTimer); });
+for (const ev of ["pointerup", "pointercancel", "pointerleave"]) $("rows").addEventListener(ev, () => { clearTimeout(lpTimer); setTimeout(() => (lpDone = false), 80); }); // the click that follows a long press is ignored
+$("rows").addEventListener("contextmenu", (e) => e.preventDefault());
+const selIds = () => [...selChats].filter((id) => contacts()[id]);
+const allHave = (k) => selIds().every((id) => contacts()[id][k]);
+$("lsx").onclick = () => { clearSel(); renderList(); };
+$("lsp").onclick = () => { const on = !allHave("pin"); selIds().forEach((id) => saveContact(id, { pin: on })); clearSel(); renderList(); };
+$("lsf").onclick = () => { const on = !allHave("fav"); selIds().forEach((id) => saveContact(id, { fav: on })); clearSel(); renderList(); };
+$("lsm").onclick = () => {
+  const set = (v) => { selIds().forEach((id) => saveContact(id, { mute: v })); clearSel(); renderList(); };
+  if (allHave("mute")) return set(false);
+  sheet([["8 hours", () => set(Date.now() + 288e5)], ["1 week", () => set(Date.now() + 6048e5)], ["Always", () => set(1)]]);
+};
+$("lsd").onclick = () => {
+  const ids = selIds(); if (!ids.length) return;
+  if (!confirm(`Delete ${ids.length} chat${ids.length > 1 ? "s" : ""}? Messages and media on this phone are erased. Contacts stay.`)) return;
+  ids.forEach((id) => { chat(id).forEach((x) => x.mid && mdel("m:" + x.mid)); saveChat(id, []); });
+  clearSel(); renderList();
+};
+$("lsa").onclick = () => sheet([[showArch ? "Unarchive" : "🗄 Archive", () => { const on = !showArch; selIds().forEach((id) => saveContact(id, { arch: on })); clearSel(); renderList(); }], ["Mark as read", () => { selIds().forEach((id) => saveContact(id, { ur: 0, uf: 0 })); clearSel(); renderList(); }]]);
+$("lsp").innerHTML = ic("pin"); $("lsm").innerHTML = ic("mute"); $("lsf").innerHTML = ic("star"); $("lsd").innerHTML = ic("trash"); $("lsa").innerHTML = ic("dots2");
 
 // প্রোফাইল শেয়ার
 const profilePayload = () => { const v = (k) => pref("v." + k, "contacts") !== "none"; return { k: "pf", ...(v("a") && { a: pref("about", "") }), ...(v("p") && { p: pref("photo", "") }), ...(v("n") && { n: myName() }) }; };
@@ -385,12 +425,13 @@ function youMenu(f) {
   const q = f.toLowerCase(); $("ym").innerHTML = "";
   ME.forEach((g) => { const items = g.filter(([, [b, e]]) => !q || t(b, e).toLowerCase().includes(q)).map(([i, [b, e], k]) => ({ i, l: t(b, e), f: () => (k === "invite" ? saveQR() : openPg(k)) })); if (items.length) card($("ym"), items); });
 }
+const myHandle = () => username() || pref("handle", ""); // Private accounts keep theirs on this phone only
 const copyId = () => navigator.clipboard?.writeText(me.id).then(() => toast(t("Copied", "Copied")), () => {});
 function renderYou() {
   const name = myName() || t("Set your name", "Set your name"), about = pref("about", "");
   $("you").innerHTML = `<div class="top"><button class="cb" id="ys">${ic("search")}</button><span></span><button class="cb" id="yq">${ic("scan")}</button><button class="cb" id="ye">${ic("pencil")}</button></div>
 <input id="ysq" class="sq" hidden placeholder="${esc(t("Search settings", "Search settings"))}">
-<div class="prof">${about ? `<div class="note">${esc(about)}</div>` : ""}<div id="yav">${avatar({ photo: pref("photo", "") }, name, 1)}</div><h2>${esc(name)}</h2><small id="idl">ID: ${esc(me.id.slice(0, 8))}…</small></div><div id="ym"></div>`;
+<div class="prof">${about ? `<div class="note">${esc(about)}</div>` : ""}<div id="yav">${avatar({ photo: pref("photo", "") }, name, 1)}</div><h2>${esc(name)}</h2><small id="idl">${myHandle() ? "@" + esc(myHandle()) : "ID: " + esc(me.id.slice(0, 8)) + "…"}</small></div><div id="ym"></div>`;
   $("ys").onclick = () => { $("ysq").hidden = !$("ysq").hidden; $("ysq").value = ""; youMenu(""); };
   $("ysq").oninput = (e) => youMenu(e.target.value);
   $("yq").onclick = () => { show("add"); drawQR(); };
@@ -398,8 +439,15 @@ function renderYou() {
   $("idl").onclick = copyId; youMenu("");
 }
 const VIS = () => ({ all: t("Everyone", "Everyone"), contacts: t("Contacts only", "Contacts only"), none: t("Nobody", "Nobody") });
-const visRow = (k, l) => ({ l, v: VIS()[pref("v." + k, "contacts")], f: () => sheet(Object.entries(VIS()).map(([x, lb]) => [lb, () => { setPref("v." + k, x); refreshPg(); }])) });
-const optSheet = (opts, key) => sheet(opts.map(([v, l]) => [l, () => { setPref(key, v); refreshPg(); applyTheme(); applyLang(); }]));
+// A choice opens its own page (a list from the top) instead of a menu from the bottom.
+let chooseBack = null;
+function choose(title, opts, current, pick) {
+  chooseBack = curPg;
+  PG.choose = [[title, title], (b) => card(b, opts.map(([v, l]) => ({ l, v: current !== null && String(v) === String(current) ? "✓" : "", f: () => { openPg(chooseBack); pick(v); } })))];
+  openPg("choose");
+}
+const visRow = (k, l) => ({ l, v: VIS()[pref("v." + k, "contacts")], f: () => choose(l, Object.entries(VIS()), pref("v." + k, "contacts"), (x) => { setPref("v." + k, x); refreshPg(); }) });
+const optSheet = (opts, key, title, dflt) => choose(title, opts, pref(key, dflt), (v) => { setPref(key, v); refreshPg(); applyTheme(); applyLang(); });
 const AL = () => [[0, t("Immediately", "Immediately")], [30, t("30 seconds", "30 seconds")], [60, t("1 minute", "1 minute")], [300, t("5 minutes", "5 minutes")]];
 const onOff = (k) => (pref(k, "0") === "1" ? t("On", "On") : t("Off", "Off"));
 async function changePin() {
@@ -418,13 +466,13 @@ async function toggleBio() {
   } catch { toast(t("Biometric failed", "Biometric failed")); }
 }
 const PG = {
-  account: [["Account", "Account"], (b) => card(b, [{ i: "key", l: t("Your ID", "Your ID"), v: me.id.slice(0, 10) + "…", f: copyId }, { l: "Account type", v: accountType() === "permanent" ? "Permanent" : "Private" }, { l: "Back up now", v: "Last: " + lastBackup(), f: () => backupScreen(() => refreshPg()) }, ...(username() ? [{ l: "Username", v: username() }, { l: "Contact sync", v: syncState(), f: () => syncScreen(me, () => refreshPg()) }, { l: "Change password", f: () => passwordScreen(me, () => refreshPg()) }, { l: "Delete account", f: () => deleteScreen(me, () => refreshPg()) }] : [{ l: "Create username account", f: () => signupScreen(me, () => refreshPg()) }]), { l: t("Delete all data", "Delete all data"), f: () => confirm("All chats, contacts and keys will be erased. Sure?") && wipe() }])],
+  account: [["Account", "Account"], (b) => card(b, [{ i: "key", l: t("Your ID", "Your ID"), v: me.id.slice(0, 10) + "…", f: copyId }, { l: "Account type", v: accountType() === "permanent" ? "Permanent" : "Private" }, { l: "Back up now", v: "Last: " + lastBackup(), f: () => backupScreen(() => refreshPg()) }, ...(username() ? [{ l: "Username", v: username() }, { l: "Contact sync", v: syncState(), f: () => syncScreen(me, () => refreshPg()) }, { l: "Change password", f: () => passwordScreen(me, () => refreshPg()) }, { l: "Log out", f: logout }, { l: "Delete account", f: () => deleteScreen(me, () => refreshPg()) }] : [{ l: "Create username account", f: () => signupScreen(me, () => refreshPg()) }]), { l: t("Delete all data", "Delete all data"), f: () => confirm("All chats, contacts and keys will be erased. Sure?") && wipe() }])],
   privacy: [["Privacy", "Privacy"], (b) => {
     card(b, [visRow("n", t("Who sees my name", "Who sees my name")), visRow("p", t("Who sees my photo", "Who sees my photo")), visRow("a", t("Who sees my About", "Who sees my About"))]);
     card(b, [
-      { i: "lock", l: t("App lock (PIN)", "App lock (PIN)"), v: pinSet() ? t("On", "On") : t("Off", "Off"), f: () => sheet([[t("Set / change PIN", "Set / change PIN"), changePin], ...(pinSet() ? [[t("Turn off PIN", "Turn off PIN"), offPin]] : [])]) },
+      { i: "lock", l: t("App lock (PIN)", "App lock (PIN)"), v: pinSet() ? t("On", "On") : t("Off", "Off"), f: () => choose(t("App lock (PIN)", "App lock (PIN)"), [["set", t("Set / change PIN", "Set / change PIN")], ...(pinSet() ? [["off", t("Turn off PIN", "Turn off PIN")]] : [])], null, (v) => (v === "set" ? changePin() : offPin())) },
       { l: t("Biometric", "Biometric"), v: onOff("bio"), f: toggleBio },
-      { l: t("Auto-lock", "Auto-lock"), v: (AL().find(([s]) => String(s) === pref("al", "30")) || [])[1], f: () => optSheet(AL(), "al") },
+      { l: t("Auto-lock", "Auto-lock"), v: (AL().find(([s]) => String(s) === pref("al", "30")) || [])[1], f: () => optSheet(AL(), "al", t("Auto-lock", "Auto-lock"), "30") },
       { l: t("10 wrong PINs erase all data", "10 wrong PINs erase all data") },
     ]);
     card(b, [{ l: t("Blocked contacts", "Blocked contacts"), v: String(Object.values(contacts()).filter((c) => c.state === "blocked").length), f: () => openPg("blocked") }]);
@@ -435,14 +483,19 @@ const PG = {
   }],
   chatsp: [["Chats", "Chats"], (b) => card(b, [{ l: t("Archived chats", "Archived chats"), f: () => { showArch = true; show("list"); } }])],
   appearance: [["Appearance", "Appearance"], (b) => card(b, [
-    { i: "palette", l: t("Theme", "Theme"), v: pref("theme", "dark") === "dark" ? t("Dark", "Dark") : t("Light", "Light"), f: () => optSheet([["dark", t("Dark", "Dark")], ["light", t("Light", "Light")]], "theme") },
+    { i: "palette", l: t("Theme", "Theme"), v: pref("theme", "dark") === "dark" ? t("Dark", "Dark") : t("Light", "Light"), f: () => optSheet([["dark", t("Dark", "Dark")], ["light", t("Light", "Light")]], "theme", t("Theme", "Theme"), "dark") },
   ])],
-  notif: [["Notifications", "Notifications"], (b) => card(b, [
-    { i: "bell", l: "Message sound", v: pref("snd", "1") === "1" ? "On" : "Off", f: () => { setPref("snd", pref("snd", "1") === "1" ? "0" : "1"); refreshPg(); } },
-    { l: "Sound", v: TONE_NAMES[pref("tone", "chime")], f: () => sheet(Object.entries(TONE_NAMES).map(([k, n]) => [n, () => { setPref("tone", k); beep(TONES[k]); refreshPg(); }])) },
-    { l: "Sent sound", v: pref("sndsent", "1") === "1" ? "On" : "Off", f: () => { setPref("sndsent", pref("sndsent", "1") === "1" ? "0" : "1"); refreshPg(); } },
-    { l: "Push notifications", v: pushStatus(), f: pushToggle },
-  ])],
+  notif: [["Notifications", "Notifications"], (b) => {
+    const yes = (k, d) => pref(k, d) === "1", flip = (k, d) => { setPref(k, yes(k, d) ? "0" : "1"); refreshPg(); };
+    const tone = (k, title) => ({ l: "Sound", v: TONE_NAMES[pref(k, pref("tone", "chime"))], f: () => choose(title, Object.entries(TONE_NAMES), pref(k, pref("tone", "chime")), (x) => { setPref(k, x); beep(TONES[x]); refreshPg(); }) });
+    const onM = pref("nm", pref("snd", "1"));
+    b.insertAdjacentHTML("beforeend", '<h4 class="sec">Message notifications</h4>');
+    card(b, [{ i: "bell", l: "Show notifications", v: onM === "1" ? "On" : "Off", f: () => { setPref("nm", onM === "1" ? "0" : "1"); refreshPg(); } }, tone("tone", "Message sound"), { l: "Reaction notifications", v: yes("rm", "0") ? "On" : "Off", f: () => flip("rm", "0") }]);
+    b.insertAdjacentHTML("beforeend", '<h4 class="sec">Group notifications</h4>');
+    card(b, [{ l: "Show notifications", v: yes("ng", "1") ? "On" : "Off", f: () => flip("ng", "1") }, tone("tg", "Group sound"), { l: "Reaction notifications", v: yes("rg", "1") ? "On" : "Off", f: () => flip("rg", "1") }]);
+    b.insertAdjacentHTML("beforeend", '<h4 class="sec">Other</h4>');
+    card(b, [{ l: "Sent sound", v: pref("sndsent", "1") === "1" ? "On" : "Off", f: () => { setPref("sndsent", pref("sndsent", "1") === "1" ? "0" : "1"); refreshPg(); } }, { l: "Push notifications", v: pushStatus(), f: pushToggle }]);
+  }],
   storage: [["Storage and data", "Storage and data"], (b) => {
     const ids = Object.keys(contacts());
     card(b, [{ l: t("Chats", "Chats"), v: String(ids.length) }, { l: t("Messages", "Messages"), v: String(ids.reduce((n, id) => n + chat(id).length, 0)) }, { l: t("Clear all chats", "Clear all chats"), f: () => confirm(t("All messages will be deleted. Sure?", "All messages will be deleted. Sure?")) && (ids.forEach((id) => { chat(id).forEach((x) => x.mid && mdel("m:" + x.mid)); saveChat(id, []); }), refreshPg()) }]);
@@ -450,20 +503,25 @@ const PG = {
   help: [["Help and feedback", "Help and feedback"], (b) => card(b, [{ i: "help", l: t("Version", "Version"), v: "v" + pkg.version }, { l: "BlinQ", v: t("Encrypted messaging", "Encrypted messaging") }])],
   edit: [["Edit profile", "Edit profile"], (b) => {
     photoTmp = pref("photo", "");
-    b.innerHTML = `<div class="prof" id="epw"></div><div class="card form"><label>${esc(t("Name", "Name"))}<input id="en" maxlength="30"></label><label>About<input id="ea" maxlength="60"></label></div>
+    b.innerHTML = `<div class="prof" id="epw"></div><div class="card form"><label>${esc(t("Name", "Name"))}<input id="en" maxlength="30"></label><label>Username<input id="eu" maxlength="20" autocapitalize="none" autocorrect="off" ${username() ? "disabled" : ""}></label><label>About<input id="ea" maxlength="60"></label></div>
 <div class="card"><div class="r" id="ech"><span class="l">${esc(t("Change photo", "Change photo"))}</span></div><div class="r" id="erm"><span class="l">${esc(t("Remove photo", "Remove photo"))}</span></div></div>
 <div style="padding:0 16px"><button id="esv" style="width:100%">${esc(t("Save", "Save"))}</button></div><input type="file" id="ef" accept="image/*" hidden>`;
-    $("en").value = myName(); $("ea").value = pref("about", "");
+    $("en").value = myName(); $("eu").value = myHandle(); $("ea").value = pref("about", "");
     const paint = () => ($("epw").innerHTML = avatar({ photo: photoTmp }, $("en").value || "?", 1));
     paint(); $("en").oninput = paint;
     $("ech").onclick = () => $("ef").click(); $("erm").onclick = () => { photoTmp = ""; paint(); };
     $("ef").onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
       const bmp = await createImageBitmap(f), s = Math.min(bmp.width, bmp.height), c = document.createElement("canvas");
-      c.width = c.height = 96; c.getContext("2d").drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, 96, 96);
-      photoTmp = c.toDataURL("image/jpeg", 0.7); paint(); e.target.value = "";
+      c.width = c.height = 256; const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, 256, 256);
+      // Sharp, but small enough for contacts to accept (limit 40,000 characters).
+      let q = 0.88; photoTmp = c.toDataURL("image/jpeg", q);
+      while (photoTmp.length > 38000 && q > 0.4) photoTmp = c.toDataURL("image/jpeg", (q -= 0.08));
+      paint(); e.target.value = "";
     };
-    $("esv").onclick = () => { setMyName($("en").value.trim()); setPref("about", $("ea").value.trim()); setPref("photo", photoTmp); broadcastProfile(); toast(t("Saved", "Saved")); show("you"); };
+    $("esv").onclick = () => {
+      if (!username()) { const h = $("eu").value.trim().toLowerCase().replace(/^@/, ""); if (h && !/^[a-z0-9_]{3,20}$/.test(h)) return toast("Username: 3-20 letters, numbers or _"); setPref("handle", h); }
+      setMyName($("en").value.trim()); setPref("about", $("ea").value.trim()); setPref("photo", photoTmp); broadcastProfile(); toast(t("Saved", "Saved")); show("you"); };
   }],
 };
 function openPg(k) { curPg = k; const [[b, e], fn] = PG[k]; $("pgt").textContent = t(b, e); $("pgb").innerHTML = ""; fn($("pgb")); show("pg"); }
@@ -491,6 +549,12 @@ $("rl").onclick = () => reconnect(cur);
 
 // ---- v0.4.0: নিরাপত্তা ----
 const DIS = { 3600: "1 hour", 86400: "1 day", 604800: "7 days" };
+// Permanent accounts only. Contacts and settings come back with Sign in; chats do not.
+async function logout() {
+  let note = "";
+  try { if (syncOn()) await syncNow(me, "now"); else note = "Contact sync is off, so contacts will NOT come back. "; } catch { note = "Contacts could not be saved to the server just now, so they may not come back. "; }
+  if (confirm(note + "Log out? Chats, media and keys on this phone are erased. Sign in again to get contacts and settings back (not old chats).")) wipe();
+}
 const wipe = () => { localStorage.clear(); indexedDB.deleteDatabase("blinq-media"); setTimeout(() => location.reload(), 300); };
 const pinSet = () => !!pref("pin", "");
 const rnd = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
@@ -563,7 +627,9 @@ function beep(notes, vol = 0.18) {
     });
   } catch {}
 }
-const playRecv = () => pref("snd", "1") === "1" && beep(TONES[pref("tone", "chime")] || TONES.chime);
+const isGroup = (id) => !!contacts()[id]?.g;
+const showOn = (id) => (isGroup(id) ? pref("ng", "1") : pref("nm", pref("snd", "1"))) === "1";
+const playRecv = (id) => showOn(id) && beep(TONES[isGroup(id) ? pref("tg", pref("tone", "chime")) : pref("tone", "chime")] || TONES.chime);
 const playSent = () => pref("sndsent", "1") === "1" && beep([[1046, 0]], 0.08);
 
 const applyIns = () => { try { const [a, b] = window.BlinqNative.insets().split(","); const r = document.documentElement.style; r.setProperty("--sat", a + "px"); r.setProperty("--sab", b + "px"); } catch {} };
@@ -579,14 +645,23 @@ function goBack() {
   if (!$("sheet").hidden) { $("sheet").hidden = true; return true; }
   if (stream) { stopCam(); return true; }
   if (curView === "chat" && !$("csq").hidden) { $("csb").click(); return true; }
-  if (curView === "pg") { if (curPg === "blocked") openPg("privacy"); else if (["starred", "media", "wp"].includes(curPg)) openInfo(cur); else show("you"); return true; }
+  if (curView === "pg") { if (curPg === "choose") openPg(chooseBack); else if (curPg === "blocked") openPg("privacy"); else if (["starred", "media", "wp"].includes(curPg)) openInfo(cur); else show("you"); return true; }
   if (curView === "add") { stopCam(); show(lastMain); return true; }
   if (curView === "chat") { cur = null; show("list"); return true; }
   if (curView !== "list") { show("list"); return true; }
+  if (selChats.size) { clearSel(); renderList(); return true; }
   if (showArch) { showArch = false; renderList(); return true; }
   return false;
 }
 App.addListener("backButton", () => { if (!goBack()) App.exitApp(); });
+// Swipe in from the left edge = Back (never exits the app).
+let sw = null;
+document.addEventListener("touchstart", (e) => { const t0 = e.touches[0]; sw = e.touches.length === 1 && t0.clientX < 24 ? { x: t0.clientX, y: t0.clientY, t: Date.now() } : null; }, { passive: true });
+document.addEventListener("touchend", (e) => {
+  const s0 = sw; sw = null; if (!s0) return;
+  const t0 = e.changedTouches[0], dx = t0.clientX - s0.x, dy = Math.abs(t0.clientY - s0.y);
+  if (dx > 70 && dy < 60 && dx > dy * 2 && Date.now() - s0.t < 700 && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) goBack();
+}, { passive: true });
 
 // ---- v0.8.0: chat screen ----
 const QUICK = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
@@ -696,7 +771,7 @@ function openInfo(id) {
   const c = contacts()[id], b = $("infob"); cur = id;
   b.innerHTML = `<div class="prof">${c.about ? `<div class="note">${esc(c.about)}</div>` : ""}${avatar(c, c.name, 1)}<h2>${esc(c.name)}</h2><small>ID: ${esc(id.slice(0, 8))}…</small></div><div class="tiles"><button id="i-s">${ic("search")}<span>Search</span></button><button id="i-m">${ic("bell")}<span>${c.mute ? "Unmute" : "Mute"}</span></button></div>`;
   card(b, [{ i: "image", l: "Media", v: String(chat(id).filter((m) => m.mt === "img" && !m.d).length), f: () => openPg("media") }, { i: "star", l: "Starred", v: String(chat(id).filter((m) => m.st).length), f: () => openPg("starred") }, { i: "palette", l: "Chat theme", f: () => wpMenu(id) }, { i: "timer", l: "Disappearing messages", v: c.dis ? DIS[c.dis] : "Off", f: () => disMenu(id) }, { i: "lock", l: "Safety code", f: () => showSafety(id) }]);
-  card(b, [{ l: c.pin ? "Remove from Favourites" : "Add to Favourites", f: () => { saveContact(id, { pin: !c.pin }); openInfo(id); } }, { l: "Clear chat", f: () => confirm("Clear this chat?") && (chat(id).forEach((x) => x.mid && mdel("m:" + x.mid)), saveChat(id, []), openInfo(id)) }]);
+  card(b, [{ l: c.fav ? "Remove from Favourites" : "Add to Favourites", f: () => { saveContact(id, { fav: !c.fav }); openInfo(id); } }, { l: "Clear chat", f: () => confirm("Clear this chat?") && (chat(id).forEach((x) => x.mid && mdel("m:" + x.mid)), saveChat(id, []), openInfo(id)) }]);
   card(b, [{ l: "Block " + c.name, f: () => confirm("Block " + c.name + "?") && (saveContact(id, { state: "blocked" }), (cur = null), show("list")) }]);
   $("i-s").onclick = () => { openChat(id); $("csq").hidden = false; $("csq").focus(); };
   $("i-m").onclick = () => muteMenu(id, c);
@@ -741,7 +816,7 @@ async function gotChunk(f, p, gid) {
   if (!/^[A-Za-z0-9+/=]+$/.test(b64) || b64.length > 1.2e6) return;
   const isDoc = meta.dt === "doc", isV = meta.dt === "voice", mime = isV ? "audio/x-adpcm" : isDoc ? (/^[a-z]+\/[a-z0-9.+-]+$/i.test(meta.mime || "") ? meta.mime : "application/octet-stream") : "image/jpeg", mid = f.slice(0, 6) + p.i; await mput("m:" + mid, `data:${mime};base64,` + b64);
   addMsg(gid || f, { i: uid(), o: 0, ...(gid && { u: f }), t: Date.now(), mid, ...(isV ? { x: "🎤 Voice message", mt: "voice", dur: meta.dur, ns: meta.ns, wf: meta.wf } : isDoc ? { x: "📄 " + (meta.fn || "File"), mt: "doc", fn: meta.fn, fs: Math.round(b64.length * 0.75), mime } : { x: meta.cap || "📷 Photo", cap: meta.cap || "", mt: "img", w: meta.w, h: meta.h }), ...(meta.fw && { fw: 1 }), ...(c.dis && { exp: Date.now() + c.dis * 1000 }) });
-  if (!c.mute) playRecv(); bump(gid || f);
+  if (!c.mute) playRecv(gid || f); bump(gid || f);
 }
 async function pickImage(file) {
   if (!file || !cur) return;
@@ -780,13 +855,13 @@ function bump(f) { if (cur !== f || curView !== "chat" || document.hidden) { con
 // In-app banner for a message in a chat that is not on screen
 let bnTimer, bnY = null;
 const hideBanner = () => { clearTimeout(bnTimer); $("bn").hidden = true; };
-function banner(id) {
+function banner(id, text) {
   const c = contacts()[id], m = chat(id).at(-1);
-  if (!c || !m || c.mute || document.hidden || !$("lock").hidden) return;
+  if (!c || !m || c.mute || document.hidden || !$("lock").hidden || (!text && !showOn(id))) return;
   const b = $("bn");
   b.innerHTML = `${avatar(c, c.name)}<div class="rt"><b></b><small></small></div>`;
   b.querySelector("b").textContent = c.name;
-  b.querySelector("small").textContent = (c.g && m.u ? memName(c, m.u) + ": " : "") + String(m.x).slice(0, 120);
+  b.querySelector("small").textContent = text || (c.g && m.u ? memName(c, m.u) + ": " : "") + String(m.x).slice(0, 120);
   b.dataset.id = id; b.hidden = false;
   clearTimeout(bnTimer); bnTimer = setTimeout(hideBanner, 4000);
 }
@@ -856,7 +931,7 @@ function gotCard(f, p, gid) {
   if (!gid && !contacts()[f]) saveContact(f, { name: "BlinQ " + f.slice(0, 5), state: "pending" });
   const c = contacts()[gid || f], nm = p.nm.slice(0, 30);
   addMsg(gid || f, { i: uid(), o: 0, ...(gid && { u: f }), x: "👤 " + nm, t: Date.now(), mt: "card", card: { id: p.cid, ik: p.ik, nm }, ...(p.fw && { fw: 1 }), ...(c.dis && { exp: Date.now() + c.dis * 1000 }) });
-  if (!c.mute) playRecv(); bump(gid || f);
+  if (!c.mute) playRecv(gid || f); bump(gid || f);
 }
 function ccPick() {
   const list = Object.entries(contacts()).filter(([id, c]) => c.state === "ok" && id !== cur && peerIk(id)); if (!list.length) return toast("No contact to share yet");
@@ -870,11 +945,17 @@ function ccPick() {
 }
 const cardAction = (cid, ik, nm) => (contacts()[cid] ? openChat(cid) : addFromText(JSON.stringify({ v: 1, id: cid, ik, n: nm })));
 function jump(i) { const el = $("msgs").querySelector(`.b[data-i="${CSS.escape(i)}"]`); if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("hl"); setTimeout(() => el.classList.remove("hl"), 1300); } }
+let lastTap = { i: null, t: 0 };
 $("msgs").addEventListener("click", (e) => {
   if (Date.now() < noClick) return;
   const b = e.target.closest(".b");
   if (selMode) { if (b?.dataset.i) toggleSel(b.dataset.i); return; }
   const q = e.target.closest(".q[data-j]"); if (q) return jump(q.dataset.j);
+  if (b?.dataset.i && !e.target.closest(".lk,.vp,.vr,.pic,.doc,.addc")) { // double tap = ❤️
+    const now = Date.now();
+    if (lastTap.i === b.dataset.i && now - lastTap.t < 320) { lastTap = { i: null, t: 0 }; const mm = chat(cur).find((x) => x.i === b.dataset.i); if (mm && !mm.d && !mm.s) react(mm, "❤️"); return; }
+    lastTap = { i: b.dataset.i, t: now };
+  }
   const a = e.target.closest(".lk"); if (a) { if (/^https?:\/\//i.test(a.dataset.u)) Browser.open({ url: a.dataset.u }); return; }
   const vpb = e.target.closest(".vp"); if (vpb) return toggleVoice(vpb.closest(".vc")); if (e.target.closest(".vr")) return cycleRate();
   const p = e.target.closest(".pic"); if (p) return openViewer(p.dataset.mid);
@@ -1042,7 +1123,7 @@ function gotGu(f, p, c) {
   const mem = cleanMem(p.mem), adm = (Array.isArray(p.adm) ? p.adm : []).filter((x) => mem.some((y) => y.id === x)).slice(0, 3), nm = String(p.nm || "Group").slice(0, 40), ver = p.ver | 0, g = contacts()[gid];
   if (!g) {
     if (c?.state !== "ok" || !mem.some((x) => x.id === me.id) || !adm.includes(f)) return;
-    saveContact(gid, { name: nm, state: "ok", g: 1, mem, adm, ver }); addMsg(gid, sys(`${nameOf(f)} added you to “${nm}”`)); playRecv(); bump(gid); return;
+    saveContact(gid, { name: nm, state: "ok", g: 1, mem, adm, ver }); addMsg(gid, sys(`${nameOf(f)} added you to “${nm}”`)); playRecv(gid); bump(gid); return;
   }
   if (!g.adm.includes(f) || ver <= (g.ver || 0)) return;
   if (!mem.some((x) => x.id === me.id)) { saveContact(gid, { left: 1, ver }); addMsg(gid, sys("You were removed from this group")); return; }
@@ -1058,8 +1139,8 @@ async function gotGroup(f, p, k, c) {
     const gid = p.g, g = contacts()[gid]; if (!g || !g.g || g.left || !g.mem.some((x) => x.id === f)) return;
     const pk = peerIk(f), mi = g.mem.find((x) => x.id === f)?.ik; if (pk && mi && pk !== mi) return;
     if (k === "gl") { saveContact(gid, { mem: g.mem.filter((x) => x.id !== f) }); addMsg(gid, sys(`${memName(g, f)} left`)); }
-    else if (k === "m") { addMsg(gid, { i: isMsgId(p.i) ? p.i : uid(), o: 0, u: f, x: String(p.x), t: Date.now(), ...quoted(p.r), ...(p.fw && { fw: 1 }) }); if (!g.mute) playRecv(); bump(gid); }
-    else if (k === "re") patchMsg(gid, p.i, (x) => (x.re = { ...x.re, [f]: String(p.e).slice(0, 8) }));
+    else if (k === "m") { addMsg(gid, { i: isMsgId(p.i) ? p.i : uid(), o: 0, u: f, x: String(p.x), t: Date.now(), ...quoted(p.r), ...(p.fw && { fw: 1 }) }); if (!g.mute) playRecv(gid); bump(gid); }
+    else if (k === "re") { patchMsg(gid, p.i, (x) => (x.re = { ...x.re, [f]: String(p.e).slice(0, 8) })); reactNote(gid, f, p.i, p.e); }
     else if (k === "del") patchMsg(gid, p.i, (x) => { if (x.u === f) { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: GONE, d: 1, re: {} }); } });
     else if (k === "mc") await gotChunk(f, p, gid);
     else if (k === "cc") gotCard(f, p, gid);
@@ -1173,7 +1254,7 @@ function pushToggle() {
   }
   me = await loadOrCreateIdentity(); await initSignal();
   $("myname").value = myName();
-  connect(me, onMsg, (s) => ($("st").textContent = tr(s)), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); rekey(); retryInbox(); });
+  connect(me, onMsg, (s) => ($("st").textContent = /^Disconnected/.test(s) ? "Offline" : ""), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); rekey(); retryInbox(); });
   applyLang(); syncBar(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); lock();
   const autoSync = () => syncNow(me).catch(() => {});
   autoSync(); setInterval(autoSync, 15000); addEventListener("online", autoSync); document.addEventListener("visibilitychange", autoSync);
