@@ -8,7 +8,7 @@
 :root{--sat:0px;--sab:0px;--bg:#0E0D14;--hd:#1B1930;--tx:#ECEAF7;--mu:#9C98B8;--in:#1F1D33;--out:#4B3AA8;--ac:#4B3AA8;--acl:#A99BFF;--fld:#2A2745}
 [data-theme=light]{--bg:#F5F3FF;--hd:#ECE9FA;--tx:#1B1630;--mu:#6B6788;--in:#fff;--fld:#fff;--acl:#4B3AA8}
 *{box-sizing:border-box}[hidden]{display:none!important}
-html,body{height:100%;margin:0;touch-action:manipulation}body{font:16px Roboto,system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+html,body{height:100%;margin:0;touch-action:manipulation}body{font:var(--fs,16px) Roboto,system-ui,sans-serif;background:var(--bg);color:var(--tx)}
 button,.btn{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:10px 14px;font:inherit}
 input{background:var(--fld);color:var(--tx);border:0;border-radius:10px;padding:10px;font:inherit}
 .tab,#chat,#add,#pg{display:flex;flex-direction:column;height:100%}
@@ -39,7 +39,7 @@ footer input{flex:1;border-radius:20px;padding:10px 14px}footer button{display:g
 #req,#rb,#warn,#relink{padding:8px 12px;background:var(--hd);text-align:center}#rb{display:flex;justify-content:space-between;align-items:center;color:var(--mu)}
 #warn{background:#7a3b00;color:#fff}
 .pad{padding:16px;display:flex;flex-direction:column;gap:12px;align-items:center}
-#qr{width:min(260px,38vh);height:min(260px,38vh);background:#fff;border-radius:8px}#vid{width:100%;aspect-ratio:1;max-height:52vh;object-fit:cover;border-radius:12px;background:#000}
+#qr{width:min(260px,34vh);height:min(260px,34vh);background:#fff;border-radius:14px;padding:8px}#vid{width:100%;aspect-ratio:1;max-height:52vh;object-fit:cover;border-radius:12px;background:#000}
 .seg{display:flex;margin:12px 16px 0;background:var(--fld);border-radius:10px;padding:3px}.seg button{flex:1;background:none;color:var(--mu);padding:8px}.seg .on{background:var(--ac);color:#fff}
 .two{display:flex;gap:10px}.two .btn{background:var(--fld);color:var(--tx)}#camhint{text-align:center}
 #tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--hd);padding:6px 0 calc(6px + max(var(--sab,0px),env(safe-area-inset-bottom,0px)))}
@@ -114,7 +114,7 @@ footer #snd{touch-action:none;-webkit-user-select:none;user-select:none}
 .wfm{display:flex;align-items:center;gap:2px;flex:1;height:34px}.wfm i{width:3px;border-radius:2px;background:currentColor;opacity:.35}.wfm i.on{opacity:1}
 .vr{padding:2px 8px;font-size:12px;border-radius:10px;background:rgba(255,255,255,.18);color:inherit}.i .vr{background:var(--fld)}.vt{opacity:.75;font-size:12px;min-width:32px;text-align:right}
 .sn{font-size:12.5px;font-weight:500;margin-bottom:2px}.ct small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.grows{flex:1;overflow:auto}
-#splash{position:fixed;inset:0;z-index:20;background:#180248;overflow:hidden;animation:spl .3s 1.8s forwards}
+#splash{position:fixed;inset:0;z-index:20;background:#180248;overflow:hidden;animation:spl .25s .75s forwards}
 #splash img{position:absolute;left:50%;top:50%;width:min(160vw,100vh);transform:translate(-50%,-50%)}
 @keyframes spl{to{opacity:0;visibility:hidden}}
 #bn{position:fixed;left:8px;right:8px;top:calc(8px + max(var(--sat,0px),env(safe-area-inset-top,0px)));z-index:11;display:flex;align-items:center;gap:12px;padding:10px 12px;background:var(--hd);border-radius:14px;box-shadow:0 4px 16px #0008;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer}
@@ -130,6 +130,24 @@ footer #snd{touch-action:none;-webkit-user-select:none;user-select:none}
 .or{display:flex;align-items:center;gap:10px;color:var(--mu);font-size:13px}.or::before,.or::after{content:"";flex:1;height:1px;background:var(--fld)}
 .lg .obc{padding:min(14px,1.5vh) 14px;gap:2px}.lg .obc span{font-size:12.5px;line-height:1.3}
 @media(max-height:620px){.lgh img{display:none}.lg .obc span{font-size:11.5px}.lg .obc{padding:6px 12px}.lg input,.lg #go{padding-top:8px;padding-bottom:8px}}
+
+/* v0.17.0 fixed headers + light blur (not in chat) */
+:root{--gl:#0E0D14;--glh:#1B1930}[data-theme=light]{--gl:#F5F3FF;--glh:#ECE9FA}
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){:root{--gl:rgba(14,13,20,.72);--glh:rgba(27,25,48,.72)}[data-theme=light]{--gl:rgba(245,243,255,.72);--glh:rgba(236,233,250,.72)}}
+.tab{overflow:auto}#rows,.grows{flex:none;overflow:visible}
+.top{position:sticky;top:0;z-index:3;flex:none;padding-bottom:8px;background:var(--gl);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+#pg,#add,#info{overflow:auto}#pgb,#infob{flex:none;overflow:visible;padding-bottom:30px}
+#pg>header,#add>header,#info>header{position:sticky;top:0;z-index:3;flex:none;background:var(--glh);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+#tabs{background:var(--glh);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);z-index:5}
+#dd{position:fixed;inset:0;z-index:9}.ddm{position:absolute;min-width:200px;background:var(--hd);border-radius:14px;overflow:hidden;box-shadow:0 8px 28px #0006}.ddm button{display:block;width:100%;background:none;color:var(--tx);text-align:left;border-radius:0;padding:14px 16px;border-bottom:1px solid var(--bg)}.ddm button:last-child{border:0}
+.prof .lnk{background:none;color:var(--acl);padding:4px 10px}.prof .av.big{width:132px;height:132px;font-size:52px}.r .v{max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#rows .row{position:relative;touch-action:pan-y;overflow:hidden}#rows .row>*{transform:translateX(var(--sx,0px))}#rows .row[data-sw=l]{background:#0f766e}#rows .row[data-sw=r]{background:var(--ac)}
+#rows .row[data-sw]::after{content:attr(data-hint);position:absolute;top:50%;transform:translateY(-50%);color:#fff;font-size:14px;font-weight:500;opacity:.7}#rows .row[data-sw=l]::after{right:16px}#rows .row[data-sw=r]::after{left:16px}#rows .row[data-go]::after{opacity:1}
+#dn[data-n]::after{content:attr(data-n);position:absolute;top:-8px;right:-4px;background:var(--ac);color:#fff;border-radius:10px;min-width:20px;height:20px;font-size:12px;display:grid;place-items:center;padding:0 5px}#dn{overflow:visible}
+.soon h3{margin:12px 0 4px;color:var(--tx)}.soon p{margin:0}
+#rows .soon{margin-top:12vh}.b{font-size:var(--fs,16px)}
+.pcard{background:var(--hd);border-radius:24px;padding:22px 20px 20px;width:min(340px,100%);display:flex;flex-direction:column;align-items:center;gap:4px}.pcard b{font-size:20px;margin-top:6px}.pcard #qr{margin-top:14px}
+.ptx{text-align:center;max-width:300px}.pbt{display:flex;gap:36px}.pbt>div{display:flex;flex-direction:column;align-items:center;gap:6px}.round{width:56px;height:56px;border-radius:50%;background:var(--hd);color:var(--tx);display:grid;place-items:center;padding:0}
 </style></head><body>
 <div id="ob" hidden></div>
 <div id="bn" hidden></div>
@@ -148,9 +166,11 @@ footer #snd{touch-action:none;-webkit-user-select:none;user-select:none}
 <div id="msgs"></div><button id="dn" hidden></button><div id="rb" hidden><span id="rbt"></span><button id="rbx">✕</button></div>
 <div id="rcb" hidden><span class="rdot"></span><b id="rct">0:00</b><span id="rch">‹ Slide to cancel</span><div id="rcl" hidden><button id="rcd"></button><button id="rcp"></button><button id="rcs"></button></div></div>
 <div id="sb" hidden><button id="sbx">✕</button><b id="sbn"></b><button id="sbs"></button><button id="sbf"></button><button id="sbd"></button></div><footer><button id="plus"></button><div class="fld"><input id="inp" data-p="Message|Message"><button id="emo"></button></div><button id="cam2"></button><button id="snd"></button></footer></div>
-<div id="add" hidden><header><button id="back2">←</button><b data-l="Add contact|Add contact"></b></header>
-<div class="seg"><button id="atq" class="on" data-l="My QR|My QR"></button><button id="ats" data-l="Scan|Scan"></button></div>
-<div class="pad" id="apq"><b id="aname"></b><img id="qr" alt="QR"><small data-l="Ask the other person to scan this QR|Ask the other person to scan this QR"></small><button id="saveqr" data-l="Save / share QR|Save / share QR"></button></div>
+<div id="add" hidden><header><button id="back2">✕</button><b data-l="Profile sharing|Profile sharing"></b></header>
+<div class="seg"><button id="atq" class="on" data-l="Share profile|Share profile"></button><button id="ats" data-l="Scan code|Scan code"></button></div>
+<div class="pad" id="apq"><div class="pcard"><div id="aav"></div><b id="aname"></b><small id="ahandle"></small><img id="qr" alt="QR"></div>
+<small class="ptx" data-l="Your QR code is private. If you share it, people who scan it can add you on BlinQ.|Your QR code is private. If you share it, people who scan it can add you on BlinQ."></small>
+<div class="pbt"><div><button id="shareqr" class="round"></button><small>Share</small></div><div><button id="saveqr" class="round"></button><small>Save</small></div></div></div>
 <div class="pad" id="aps" hidden><video id="vid" playsinline muted></video><small id="camhint" data-l="Point the camera at the other person's QR|Point the camera at the other person's QR"></small>
 <div class="two"><label class="btn"><span data-l="Take photo to scan|Take photo to scan"></span><input type="file" id="snap" accept="image/*" capture="environment" hidden></label>
 <label class="btn"><span data-l="From gallery|From gallery"></span><input type="file" id="pick" accept="image/*" hidden></label></div></div></div>
@@ -160,5 +180,5 @@ footer #snd{touch-action:none;-webkit-user-select:none;user-select:none}
 <input type="file" id="pdoc" hidden><input type="file" id="pimg" accept="image/*" hidden><input type="file" id="pcam" accept="image/*" capture="environment" hidden>
 <div id="pv" hidden></div><div id="vw" hidden></div><div id="mm" hidden></div><div id="emp" hidden></div><div id="att" hidden></div><div id="fw" hidden></div>
 <div id="lock" hidden><h2>BlinQ</h2><div id="dots">—</div><div id="kp"></div><button id="unl" hidden></button><button id="bio" hidden data-l="Biometric|Biometric"></button><small id="lerr"></small></div>
-<div id="cover" hidden></div><div id="toast" hidden></div><div id="sheet" hidden></div>
+<div id="cover" hidden></div><div id="toast" hidden></div><div id="sheet" hidden></div><div id="dd" hidden></div>
 <script type="module" src="./src/main.js"></script></body></html>
