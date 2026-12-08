@@ -8,6 +8,7 @@ import { PushNotifications } from "@capacitor/push-notifications";
 import { mput, mget, mdel, mkeys } from "./media.js";
 import pkg from "../package.json";
 import QRCode from "qrcode";
+import logoUrl from "../assets/qr-logo.png";
 import { Capacitor } from "@capacitor/core";
 import { Filesystem, Directory } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
@@ -50,6 +51,13 @@ const sheet = (items) => {
   s.hidden = false;
   s.onclick = (e) => { const i = e.target.dataset?.i; if (i === undefined) return; s.hidden = true; if (i !== "x") items[i][1](); };
 };
+// Dropdown menu directly under a button (used for the Chats three-dot menu only).
+function dropdown(anchor, items) {
+  const d = $("dd"), r = anchor.getBoundingClientRect();
+  d.innerHTML = `<div class="ddm" style="left:${Math.max(8, r.left)}px;top:${r.bottom + 6}px">${items.map(([l], i) => `<button data-i="${i}">${esc(tr(l))}</button>`).join("")}</div>`;
+  d.hidden = false;
+  d.onclick = (e) => { const i = e.target.dataset?.i; d.hidden = true; if (i !== undefined) items[i][1](); };
+}
 // Known contact without a session (after a restore): build a new one, only if the key is unchanged.
 async function renewSession(id) {
   const known = peerIk(id); if (!known || hasSession(id)) return;
@@ -77,11 +85,14 @@ function bubbleBody(m) {
   if (m.mt === "card") return `<div class="cardm">${avatar({}, m.card.nm)}<div><b>${esc(m.card.nm)}</b><small>BlinQ contact</small></div><button class="addc" data-cid="${esc(m.card.id)}" data-ik="${esc(m.card.ik)}" data-nm="${esc(m.card.nm)}">${contacts()[m.card.id] ? "Message" : "Add"}</button></div>`;
   return `<span class="tx">${linkify(m.x)}</span>`;
 }
+let inCnt = 0, dnN = 0, lastCur = null;
+const setDn = () => { if (dnN) $("dn").dataset.n = dnN > 99 ? "99+" : dnN; else delete $("dn").dataset.n; if (dnN) $("dn").hidden = false; };
 function renderMsgs() {
   if (!cur) return;
   const cm = contacts()[cur] || {};
   const f = $("csq").value.toLowerCase(), m2 = $("msgs"), prev = m2.scrollTop, atEnd = m2.scrollHeight - m2.scrollTop - m2.clientHeight < 200;
   let last = "", side = null, out = "", dv = !divAt;
+  { const inc = chat(cur).filter((x) => !x.o && !x.s).length; if (lastCur !== cur || fresh) { inCnt = inc; dnN = 0; lastCur = cur; } else if (inc > inCnt) { if (!atEnd) dnN += inc - inCnt; inCnt = inc; } setDn(); }
   for (const m of chat(cur)) {
     if (f && !m.x.toLowerCase().includes(f)) continue;
     const dl = dayLabel(m.t); if (dl !== last) { out += `<div class="dsep"><span>${esc(dl)}</span></div>`; last = dl; side = null; }
@@ -92,7 +103,7 @@ function renderMsgs() {
   }
   m2.innerHTML = out; hydrate();
   if (fresh) { fresh = false; const nw = m2.querySelector(".nw"); if (nw) nw.scrollIntoView({ block: "center" }); else m2.scrollTop = 1e9; } else m2.scrollTop = atEnd ? 1e9 : prev;
-  $("dn").hidden = true;
+  $("dn").hidden = !dnN;
 }
 function openChat(id) {
   cur = id; replyTo = null; $("rb").hidden = true; $("csq").value = ""; $("csq").hidden = true;
@@ -131,7 +142,7 @@ function chatMenu() {
   ]);
 }
 
-const applyTheme = () => { document.documentElement.dataset.theme = pref("theme", "dark"); statusIcons(); applyWpVar(); };
+const applyTheme = () => { document.documentElement.style.setProperty("--fs", { s: "14px", m: "16px", l: "19px" }[pref("fs", "m")] || "16px"); document.documentElement.dataset.theme = pref("theme", "dark"); statusIcons(); applyWpVar(); };
 // A message is acked only after it is saved. Decryption can run just once (the ratchet moves on),
 // so the decrypted payload is parked in "blinq.inbox" until handling has succeeded.
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
@@ -253,12 +264,13 @@ async function addFromText(txt) {
 }
 
 const stopCam = () => { stream?.getTracks().forEach((t) => t.stop()); stream = null; $("vid").hidden = true; };
-// Add contact has two tabs; Scan starts the camera in place, My QR stops it.
+// Profile sharing: "Share profile" (my QR card) and "Scan code" (camera) tabs.
 function addTab(scan) {
   $("atq").classList.toggle("on", !scan); $("ats").classList.toggle("on", scan); $("apq").hidden = scan; $("aps").hidden = !scan;
   if (scan) startCam(); else { stopCam(); drawQR(); }
 }
-const openAdd = (scan) => { show("add"); $("aname").textContent = myName() || "Me"; addTab(!!scan); };
+const openAdd = (scan) => { show("add"); const n = myName() || "Me"; $("aname").textContent = n; $("ahandle").textContent = myHandle() ? "@" + myHandle() : "ID: " + me.id.slice(0, 8);
+  $("aav").innerHTML = avatar({ photo: pref("photo", "") }, n, 1); addTab(!!scan); };
 $("atq").onclick = () => addTab(false); $("ats").onclick = () => addTab(true);
 async function startCam() {
   try {
@@ -289,23 +301,50 @@ const decodeFile = async (e) => {
 $("pick").onchange = decodeFile; $("snap").onchange = decodeFile;
 
 const qrText = () => JSON.stringify({ v: 1, id: me.id, ik: myIk(), n: pref("v.n", "contacts") === "all" ? myName() : "" });
-const drawQR = () => QRCode.toDataURL(qrText(), { width: 280, margin: 2 }).then((u) => ($("qr").src = u));
-async function saveQR() {
+const loadImg = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+// QR with the BlinQ logo in the middle. Error correction H (30%) so the logo never stops scanning.
+async function qrCanvas(px) {
+  const c = document.createElement("canvas"); await QRCode.toCanvas(c, qrText(), { width: px, margin: 1, errorCorrectionLevel: "H", color: { dark: "#1B1630", light: "#ffffff" } });
   try {
-    const url = await QRCode.toDataURL(qrText(), { width: 640, margin: 4 });
+    const img = await loadImg(logoUrl), x = c.getContext("2d"), L = Math.round(px * 0.2), o = (px - L) / 2, pd = Math.round(px * 0.025);
+    x.fillStyle = "#fff"; x.beginPath(); x.roundRect(o - pd, o - pd, L + 2 * pd, L + 2 * pd, L * 0.25); x.fill();
+    x.save(); x.beginPath(); x.roundRect(o, o, L, L, L * 0.22); x.clip(); x.drawImage(img, o, o, L, L); x.restore();
+  } catch {}
+  return c;
+}
+const drawQR = async () => { const c = await qrCanvas(560); $("qr").src = c.toDataURL("image/png"); };
+// The saved picture is the whole card (avatar, name, @username, QR) in the current theme.
+async function cardImage() {
+  const light = document.documentElement.dataset.theme === "light", W = 900, H = 1180, c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d"), n = myName() || "Me", h = myHandle() ? "@" + myHandle() : "ID: " + me.id.slice(0, 8);
+  x.fillStyle = light ? "#F5F3FF" : "#0E0D14"; x.fillRect(0, 0, W, H);
+  x.fillStyle = light ? "#ECE9FA" : "#1B1930"; x.beginPath(); x.roundRect(60, 60, W - 120, H - 120, 56); x.fill();
+  const cx = W / 2, ph = pref("photo", "");
+  x.save(); x.beginPath(); x.arc(cx, 220, 90, 0, 7); x.clip();
+  try { if (!ph) throw 0; const im = await loadImg(ph); x.drawImage(im, cx - 90, 130, 180, 180); } catch { x.fillStyle = "#4B3AA8"; x.fillRect(cx - 90, 130, 180, 180); x.fillStyle = "#fff"; x.font = "700 84px sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText((n[0] || "?").toUpperCase(), cx, 224); }
+  x.restore(); x.textAlign = "center"; x.textBaseline = "alphabetic";
+  x.fillStyle = light ? "#1B1630" : "#ECEAF7"; x.font = "700 56px sans-serif"; x.fillText(n, cx, 380);
+  x.fillStyle = light ? "#6B6788" : "#9C98B8"; x.font = "400 38px sans-serif"; x.fillText(h, cx, 436);
+  const q = await qrCanvas(640); x.fillStyle = "#fff"; x.beginPath(); x.roundRect(cx - 360, 490, 720, 720 - 120 + 20, 40); x.fill(); x.drawImage(q, cx - 320, 530, 640, 640);
+  return c.toDataURL("image/png");
+}
+async function saveQR(share) {
+  try {
+    const url = await cardImage();
     if (Capacitor.isNativePlatform()) {
-      const r = await Filesystem.writeFile({ path: "blinq-qr.png", data: url.split(",")[1], directory: Directory.Cache });
-      await Share.share({ title: "My BlinQ QR", url: r.uri }); // শেয়ার শিট থেকে সেভ বা পাঠান
-    } else { const a = document.createElement("a"); a.href = url; a.download = "blinq-qr.png"; a.click(); }
+      const r = await Filesystem.writeFile({ path: "blinq-profile.png", data: url.split(",")[1], directory: Directory.Cache });
+      await Share.share({ title: "My BlinQ profile", url: r.uri }); // share sheet: save or send
+    } else { const a = document.createElement("a"); a.href = url; a.download = "blinq-profile.png"; a.click(); }
   } catch (e) { if (!/cancel/i.test(String(e.message))) toast("Couldn't save: " + e.message); }
 }
-$("saveqr").onclick = saveQR;
+$("saveqr").onclick = () => saveQR(); $("shareqr").onclick = () => saveQR(true);
 // ---- v0.6.0: নতুন চেহারা (ট্যাব, You, ভাষা) ----
 const lang = () => "en";
 const tr = (x) => x;
 const t = (_bn, en) => en;
 
 const IC = {
+  archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8M10 12h4"/>',
   chats: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
   groups: '<circle cx="9" cy="8" r="3"/><path d="M3 19c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.5 0 4.5 2 4.5 5"/>',
   bcast: '<circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a5.9 5.9 0 0 0 0 8.4M16.2 7.8a5.9 5.9 0 0 1 0 8.4M4.8 4.8a10.2 10.2 0 0 0 0 14.4M19.2 4.8a10.2 10.2 0 0 1 0 14.4"/>',
@@ -331,6 +370,8 @@ const IC = {
   timer: '<circle cx="12" cy="13" r="7"/><path d="M12 9v4l2 2M10 3h4"/>',
   trash: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6"/>',
   reply: '<path d="M10 7L4 12l6 5M4 12h10a6 6 0 0 1 6 6"/>',
+  share: '<path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>',
+  save: '<path d="M12 4v11M8 11l4 4 4-4"/><path d="M5 19h14"/>',
   copy: '<rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/>',
   check: '<path d="M5 12l4 4 10-10"/>',
   smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
@@ -379,7 +420,7 @@ function renderList() {
     .filter(({ v, m }) => !f || v.name.toLowerCase().includes(f) || m?.x.toLowerCase().includes(f))
     .sort((a, b) => !!b.v.pin - !!a.v.pin || (b.m?.t || 0) - (a.m?.t || 0))
     .map(({ id, v, m }) => `<div class="row${selChats.has(id) ? " sel" : ""}" data-id="${esc(id)}">${avatar(v, v.name)}<div class="rt"><div class="rn"><b>${kindIcon(v)}${v.pin ? "📌 " : ""}${v.fav ? "⭐ " : ""}${esc(v.name)}${v.state === "pending" ? esc(" " + tr("(request)")) : ""}</b><small>${m ? fmt(m.t) : ""}</small></div><div class="rn"><small class="pv">${v.dr && cur !== id ? `<span class="dft">Draft:</span> ${esc(v.dr)}` : (m?.o && !m.d ? ic(m.q ? "clock" : "check", 12) + " " : "") + (v.g && m?.u ? esc(memName(v, m.u)) + ": " : "") + esc(m ? tr(m.x) : "")}</small>${v.mute ? ic("bell", 14) : ""}${v.ur ? `<span class="bdg">${v.ur > 99 ? "99+" : v.ur}</span>` : ""}</div></div></div>`);
-  $("rows").innerHTML = rows.join("") || `<p class="empty">${esc(tr(showArch ? "Archive is empty" : "No chats yet. Tap + to add a contact."))}</p>`;
+  $("rows").innerHTML = rows.join("") || `<div class="soon">${ic(showArch ? "archive" : "chats", 48)}<h3>${esc(tr(showArch ? "Archive is empty" : lf !== "all" ? "Nothing here" : "No chats yet"))}</h3><p>${esc(tr(showArch ? "Swipe a chat left to archive it." : lf !== "all" ? "No chats match this filter." : "Tap + to add a contact, or scan a friend's code."))}</p></div>`;
   document.querySelectorAll("#rows .row").forEach((r) => (r.onclick = () => { if (lpDone) { lpDone = false; return; } selChats.size ? toggleChat(r.dataset.id) : openChat(r.dataset.id); }));
 }
 // ---- chat list selection: press and hold ----
@@ -388,7 +429,21 @@ const listTop = () => $("list").querySelector(".top:not(#lsb)");
 function clearSel() { selChats.clear(); $("lsb").hidden = true; listTop().hidden = false; }
 function toggleChat(id) { selChats.has(id) ? selChats.delete(id) : selChats.add(id); $("lsn").textContent = selChats.size; $("lsb").hidden = !selChats.size; listTop().hidden = !!selChats.size; renderList(); }
 $("rows").addEventListener("pointerdown", (e) => { const r = e.target.closest(".row"); if (!r) return; lpXY = [e.clientX, e.clientY]; clearTimeout(lpTimer); lpTimer = setTimeout(() => { lpDone = true; if (navigator.vibrate) navigator.vibrate(15); toggleChat(r.dataset.id); }, 450); });
-$("rows").addEventListener("pointermove", (e) => { if (lpXY && Math.hypot(e.clientX - lpXY[0], e.clientY - lpXY[1]) > 10) clearTimeout(lpTimer); });
+let rsw = null;
+$("rows").addEventListener("pointerdown", (e) => { const r = e.target.closest(".row"); rsw = r && !selChats.size ? { r, x: e.clientX, y: e.clientY, d: 0, on: false } : null; });
+$("rows").addEventListener("pointermove", (e) => {
+  if (lpXY && Math.hypot(e.clientX - lpXY[0], e.clientY - lpXY[1]) > 10) clearTimeout(lpTimer);
+  if (!rsw) return; const dx = e.clientX - rsw.x, dy = e.clientY - rsw.y;
+  if (!rsw.on) { if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.5) { rsw.on = true; clearTimeout(lpTimer); try { rsw.r.setPointerCapture(e.pointerId); } catch {} } else return; }
+  rsw.d = Math.max(-140, Math.min(140, dx)); rsw.r.style.setProperty("--sx", rsw.d + "px");
+  const c = contacts()[rsw.r.dataset.id] || {}; rsw.r.dataset.hint = rsw.d < 0 ? (c.arch ? "Unarchive" : "Archive") : c.pin ? "Unpin" : "Pin"; rsw.r.dataset.sw = rsw.d < 0 ? "l" : "r"; rsw.r.dataset.go = Math.abs(rsw.d) >= 90 ? "1" : "";
+});
+const endRsw = () => {
+  if (!rsw) return; const { r, d, on } = rsw; rsw = null; if (!on) return; lpDone = true;
+  const id = r.dataset.id, c = contacts()[id];
+  if (Math.abs(d) >= 90 && c) { saveContact(id, d < 0 ? { arch: !c.arch } : { pin: !c.pin }); renderList(); } else { r.style.removeProperty("--sx"); delete r.dataset.sw; delete r.dataset.go; }
+};
+$("rows").addEventListener("pointerup", endRsw); $("rows").addEventListener("pointercancel", endRsw);
 for (const ev of ["pointerup", "pointercancel", "pointerleave"]) $("rows").addEventListener(ev, () => { clearTimeout(lpTimer); setTimeout(() => (lpDone = false), 80); }); // the click that follows a long press is ignored
 $("rows").addEventListener("contextmenu", (e) => e.preventDefault());
 const selIds = () => [...selChats].filter((id) => contacts()[id]);
@@ -426,9 +481,9 @@ chatExtra.push((id, c) => [t("✏️ Rename", "✏️ Rename"), () => { const n 
 
 // You ট্যাব ও পেজ
 let curPg = null, photoTmp = "";
-function card(p, items) {
+function card(p, items, nochev) {
   const c = document.createElement("div"); c.className = "card";
-  items.forEach(({ i, l, v, f }) => { const r = document.createElement("div"); r.className = "r"; r.innerHTML = `${i ? ic(i) : ""}<span class="l">${esc(l)}</span>${v ? `<span class="v">${esc(v)}</span>` : ""}${f ? ic("chev", 18) : ""}`; if (f) r.onclick = f; c.append(r); });
+  items.forEach(({ i, l, v, f, nc }) => { const r = document.createElement("div"); r.className = "r"; r.innerHTML = `${i ? ic(i) : ""}<span class="l">${esc(l)}</span>${v ? `<span class="v">${esc(v)}</span>` : ""}${f && !nochev && !nc && v !== "On" && v !== "Off" ? ic("chev", 18) : ""}`; if (f) r.onclick = f; c.append(r); });
   p.append(c);
 }
 const ME = [
@@ -457,7 +512,7 @@ const VIS = () => ({ all: t("Everyone", "Everyone"), contacts: t("Contacts only"
 let chooseBack = null;
 function choose(title, opts, current, pick) {
   chooseBack = curPg;
-  PG.choose = [[title, title], (b) => card(b, opts.map(([v, l]) => ({ l, v: current !== null && String(v) === String(current) ? "✓" : "", f: () => { openPg(chooseBack); pick(v); } })))];
+  PG.choose = [[title, title], (b) => card(b, opts.map(([v, l]) => ({ l, v: current !== null && String(v) === String(current) ? "✓" : "", f: () => { openPg(chooseBack); pick(v); } })), true)];
   openPg("choose");
 }
 const visRow = (k, l) => ({ l, v: VIS()[pref("v." + k, "contacts")], f: () => choose(l, Object.entries(VIS()), pref("v." + k, "contacts"), (x) => { setPref("v." + k, x); refreshPg(); }) });
@@ -498,6 +553,7 @@ const PG = {
   chatsp: [["Chats", "Chats"], (b) => card(b, [{ l: t("Archived chats", "Archived chats"), f: () => { showArch = true; show("list"); } }])],
   appearance: [["Appearance", "Appearance"], (b) => card(b, [
     { i: "palette", l: t("Theme", "Theme"), v: pref("theme", "dark") === "dark" ? t("Dark", "Dark") : t("Light", "Light"), f: () => optSheet([["dark", t("Dark", "Dark")], ["light", t("Light", "Light")]], "theme", t("Theme", "Theme"), "dark") },
+    { l: t("Font size", "Font size"), v: { s: "Small", m: "Medium", l: "Large" }[pref("fs", "m")], f: () => optSheet([["s", "Small"], ["m", "Medium"], ["l", "Large"]], "fs", t("Font size", "Font size"), "m") },
   ])],
   notif: [["Notifications", "Notifications"], (b) => {
     const yes = (k, d) => pref(k, d) === "1", flip = (k, d) => { setPref(k, yes(k, d) ? "0" : "1"); refreshPg(); };
@@ -517,33 +573,39 @@ const PG = {
     card(b, [{ l: t("Chats", "Chats"), v: String(ids.length) }, { l: t("Messages", "Messages"), v: String(ids.reduce((n, id) => n + chat(id).length, 0)) }, { l: t("Clear all chats", "Clear all chats"), f: () => confirm(t("All messages will be deleted. Sure?", "All messages will be deleted. Sure?")) && (ids.forEach((id) => { chat(id).forEach((x) => x.mid && mdel("m:" + x.mid)); saveChat(id, []); }), refreshPg()) }]);
   }],
   help: [["Help and feedback", "Help and feedback"], (b) => card(b, [{ i: "help", l: t("Version", "Version"), v: "v" + pkg.version }, { l: "BlinQ", v: t("Encrypted messaging", "Encrypted messaging") }])],
-  edit: [["Edit profile", "Edit profile"], (b) => {
-    photoTmp = pref("photo", "");
-    b.innerHTML = `<div class="prof" id="epw"></div><div class="card form"><label>${esc(t("Name", "Name"))}<input id="en" maxlength="30"></label><label>Username<input id="eu" maxlength="20" autocapitalize="none" autocorrect="off" ${username() ? "disabled" : ""}></label><label>About<input id="ea" maxlength="60"></label></div>
-<div class="card"><div class="r" id="ech"><span class="l">${esc(t("Change photo", "Change photo"))}</span></div><div class="r" id="erm"><span class="l">${esc(t("Remove photo", "Remove photo"))}</span></div></div>
-<div style="padding:0 16px"><button id="esv" style="width:100%">${esc(t("Save", "Save"))}</button></div><input type="file" id="ef" accept="image/*" hidden>`;
-    $("en").value = myName(); $("eu").value = myHandle(); $("ea").value = pref("about", "");
-    const paint = () => ($("epw").innerHTML = avatar({ photo: photoTmp }, $("en").value || "?", 1));
-    paint(); $("en").oninput = paint;
-    $("ech").onclick = () => $("ef").click(); $("erm").onclick = () => { photoTmp = ""; paint(); };
+  edit: [["Profile", "Profile"], (b) => {
+    const name = myName() || "", ab = pref("about", ""), hd = myHandle(), perm = !!username();
+    b.innerHTML = `<div class="prof"><div id="epw">${avatar({ photo: pref("photo", "") }, name || "?", 1)}</div><button id="eph" class="lnk">${esc(t("Edit photo", "Edit photo"))}</button></div><div id="epc"></div><input type="file" id="ef" accept="image/*" hidden>`;
+    card($("epc"), [{ l: t("Name", "Name"), v: name || t("Add", "Add"), f: () => openField("name") }, { l: t("About", "About"), v: ab || t("Add", "Add"), f: () => openField("about") },
+      { l: t("Username", "Username"), v: hd ? "@" + hd : t("Add", "Add"), f: perm ? undefined : () => openField("handle") }, { l: "ID", v: me.id.slice(0, 8) + "…", f: copyId, nc: 1 }]);
+    $("eph").onclick = () => sheet([[t("Choose photo", "Choose photo"), () => $("ef").click()], ...(pref("photo", "") ? [[t("Remove photo", "Remove photo"), () => { setPref("photo", ""); broadcastProfile(); openPg("edit"); }]] : [])]);
     $("ef").onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
       const bmp = await createImageBitmap(f), s = Math.min(bmp.width, bmp.height), c = document.createElement("canvas");
       c.width = c.height = 256; const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(bmp, (bmp.width - s) / 2, (bmp.height - s) / 2, s, s, 0, 0, 256, 256);
       // Sharp, but small enough for contacts to accept (limit 40,000 characters).
-      let q = 0.88; photoTmp = c.toDataURL("image/jpeg", q);
-      while (photoTmp.length > 38000 && q > 0.4) photoTmp = c.toDataURL("image/jpeg", (q -= 0.08));
-      paint(); e.target.value = "";
+      let q = 0.88, d = c.toDataURL("image/jpeg", q);
+      while (d.length > 38000 && q > 0.4) d = c.toDataURL("image/jpeg", (q -= 0.08));
+      setPref("photo", d); broadcastProfile(); e.target.value = ""; openPg("edit");
     };
-    $("esv").onclick = () => {
-      if (!username()) { const h = $("eu").value.trim().toLowerCase().replace(/^@/, ""); if (h && !/^[a-z0-9_]{3,20}$/.test(h)) return toast("Username: 3-20 letters, numbers or _"); setPref("handle", h); }
-      setMyName($("en").value.trim()); setPref("about", $("ea").value.trim()); setPref("photo", photoTmp); broadcastProfile(); toast(t("Saved", "Saved")); show("you"); };
+  }],
+  field: [["Edit", "Edit"], (b) => {
+    const F = { name: ["Name", 30, myName(), (v) => setMyName(v)], about: ["About", 60, pref("about", ""), (v) => setPref("about", v)],
+      handle: ["Username", 20, pref("handle", ""), (v) => { v = v.toLowerCase().replace(/^@/, ""); if (v && !/^[a-z0-9_]{3,20}$/.test(v)) return "Username: 3-20 letters, numbers or _"; setPref("handle", v); }] }[fieldKey];
+    $("pgt").textContent = t(F[0], F[0]);
+    b.innerHTML = `<div class="card form"><label>${esc(t(F[0], F[0]))}<input id="fi" maxlength="${F[1]}" autocapitalize="none" autocorrect="off"></label></div><div style="padding:0 16px"><button id="fs" style="width:100%">${esc(t("Save", "Save"))}</button></div>`;
+    $("fi").value = F[2] || ""; $("fi").focus();
+    const go = () => { const err = F[3]($("fi").value.trim()); if (err) return toast(err); broadcastProfile(); toast(t("Saved", "Saved")); openPg("edit"); };
+    $("fs").onclick = go; $("fi").onkeydown = (e) => e.key === "Enter" && go();
   }],
 };
+let fieldKey = "name";
+const openField = (k) => { fieldKey = k; openPg("field"); };
 function openPg(k) { curPg = k; const [[b, e], fn] = PG[k]; $("pgt").textContent = t(b, e); $("pgb").innerHTML = ""; fn($("pgb")); show("pg"); }
 const refreshPg = () => curPg && openPg(curPg);
 
-$("dotsb").onclick = () => sheet([[showArch ? t("Chats", "Chats") : t("Archived chats", "Archived chats"), () => { showArch = !showArch; renderList(); }], [t("Add contact", "Add contact"), () => openAdd(false)], ["New group", () => newGroupPanel("g")]]);
+$("dotsb").onclick = () => dropdown($("dotsb"), [[showArch ? t("Chats", "Chats") : t("Archived chats", "Archived chats"), () => { showArch = !showArch; renderList(); }], [t("Add contact", "Add contact"), () => openAdd(false)], ["New group", () => newGroupPanel("g")]]);
+$("shareqr").innerHTML = ic("share", 24); $("saveqr").innerHTML = ic("save", 24);
 $("scanb").onclick = () => openAdd(false);
 $("addb").onclick = () => openAdd(true);
 $("sq").oninput = renderList;
@@ -553,7 +615,7 @@ $("menu").onclick = chatMenu;
 $("msgs").onclick = (e) => { const b = e.target.closest(".b"); if (b) msgMenu(b.dataset.i); };
 $("rbx").onclick = () => { replyTo = null; $("rb").hidden = true; };
 $("back").onclick = () => { cur = null; show("list"); };
-$("back2").onclick = () => { stopCam(); show("list"); };
+$("back2").onclick = () => { stopCam(); show(lastMain); };
 $("pgback").onclick = () => goBack();
 $("snd").onclick = send;
 $("inp").onkeydown = (e) => { if (e.key === "Enter") send(); };
@@ -657,10 +719,11 @@ function goBack() {
   if (selMode) { endSelect(); return true; }
   for (const [id, fn] of [["mm", closeMM], ["emp", () => ($("emp").hidden = true)], ["att", () => ($("att").hidden = true)], ["fw", () => ($("fw").hidden = true)], ["pv", () => ($("pv").hidden = true)], ["vw", () => ($("vw").hidden = true)]]) if (!$(id).hidden) { fn(); return true; }
   if (curView === "info") { openChat(cur); return true; }
+  if (!$("dd").hidden) { $("dd").hidden = true; return true; }
   if (!$("sheet").hidden) { $("sheet").hidden = true; return true; }
   if (stream) { stopCam(); return true; }
   if (curView === "chat" && !$("csq").hidden) { $("csb").click(); return true; }
-  if (curView === "pg") { if (curPg === "choose") openPg(chooseBack); else if (curPg === "blocked") openPg("privacy"); else if (["starred", "media", "wp"].includes(curPg)) openInfo(cur); else show("you"); return true; }
+  if (curView === "pg") { if (curPg === "choose") openPg(chooseBack); else if (curPg === "field") openPg("edit"); else if (curPg === "blocked") openPg("privacy"); else if (["starred", "media", "wp"].includes(curPg)) openInfo(cur); else show("you"); return true; }
   if (curView === "add") { stopCam(); show(lastMain); return true; }
   if (curView === "chat") { cur = null; show("list"); return true; }
   if (curView !== "list") { show("list"); return true; }
@@ -892,7 +955,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && cu
 let lf = "all";
 $("chips").onclick = (e) => { const b = e.target.closest("button"); if (b) { lf = b.dataset.f; renderList(); } };
 $("inp").oninput = () => { syncBar(); if (cur) saveContact(cur, { dr: $("inp").value }); };
-$("msgs").addEventListener("scroll", () => { const m = $("msgs"); $("dn").hidden = m.scrollHeight - m.scrollTop - m.clientHeight < 320; });
+$("msgs").addEventListener("scroll", () => { const m = $("msgs"), gap = m.scrollHeight - m.scrollTop - m.clientHeight; if (gap < 120) { dnN = 0; setDn(); } $("dn").hidden = gap < 320 && !dnN; });
 $("dn").innerHTML = ic("down"); $("dn").onclick = () => ($("msgs").scrollTop = 1e9);
 $("sbs").innerHTML = ic("star"); $("sbf").innerHTML = ic("fwd"); $("sbd").innerHTML = ic("trash");
 

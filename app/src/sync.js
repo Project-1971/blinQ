@@ -3,7 +3,7 @@ import { signedCall, lockBox, openBox } from "./cloud.js";
 import { contacts, pref, setPref } from "./data.js";
 
 const MAX = 700 * 1024;
-const PREFS = ["handle", "nm", "rm", "ng", "rg", "nb", "tone", "tg", "tb", "about", "photo", "theme", "wp", "nop", "tone", "snd", "sndsent", "v.n", "v.p", "v.a"];
+const PREFS = ["handle", "nm", "rm", "ng", "rg", "nb", "tone", "tg", "tb", "about", "photo", "theme", "wp", "nop", "tone", "snd", "sndsent", "v.n", "v.p", "v.a", "fs"];
 const CONTACT_ID = /^([A-Za-z0-9_-]{43}|[gb][0-9a-f]{16})$/;
 const enc = new TextEncoder();
 const vaultKey = () => { const v = localStorage.getItem("blinq.vk"); return v && Uint8Array.from(atob(v), (c) => c.charCodeAt(0)); };
