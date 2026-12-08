@@ -8,7 +8,7 @@ import { PushNotifications } from "@capacitor/push-notifications";
 import { mput, mget, mdel, mkeys } from "./media.js";
 import pkg from "../package.json";
 import QRCode from "qrcode";
-import logoUrl from "../assets/qr-logo.png";
+import logoUrl from "./qrlogo.js";
 import { Capacitor } from "@capacitor/core";
 import { Filesystem, Directory } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
