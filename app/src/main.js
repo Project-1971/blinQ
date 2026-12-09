@@ -1,3 +1,5 @@
+import "./vault.js"; // must come first: it wraps localStorage
+import * as vault from "./vault.js";
 import "./chat-keyboard-fix.js";
 import "@fontsource/roboto/400.css";
 import "@fontsource/roboto/500.css";
@@ -5,7 +7,7 @@ import "@fontsource/roboto/700.css";
 import { App } from "@capacitor/app";
 import { Browser } from "@capacitor/browser";
 import { PushNotifications } from "@capacitor/push-notifications";
-import { mput, mget, mdel, mkeys } from "./media.js";
+import { mput, mget, mdel, mkeys, mremap } from "./media.js";
 import pkg from "../package.json";
 import QRCode from "qrcode";
 import logoUrl from "./qrlogo.js";
@@ -41,7 +43,7 @@ const show = (v) => {
   if (v === "list") renderList(); if (v === "you") renderYou(); if (v === "grp") renderGroupsTab("g"); if (v === "bro") renderGroupsTab("b");
 };
 
-let replyTo = null, showArch = false;
+let replyTo = null, showArch = false, showLocked = false;
 const GONE = "🚫 This message was deleted";
 const uid = () => crypto.randomUUID().slice(0, 8);
 const chatExtra = [];
@@ -99,22 +101,23 @@ function renderMsgs() {
     if (!dv && !m.o && m.t >= divAt) { out += `<div class="dsep nw"><span>${divN} new message${divN > 1 ? "s" : ""}</span></div>`; dv = true; side = null; }
     if (m.s) { out += `<div class="b s">${esc(tr(m.x))}</div>`; side = null; continue; }
     const re = Object.values(m.re || {}).join(""), sk = m.o ? "me" : m.u || "them", tail = side !== sk; side = sk;
-    out += `<div class="b ${m.o ? "o" : "i"}${tail ? " tail" : ""}${m.d ? " d" : ""}${selSet.has(m.i) ? " sel" : ""}" data-i="${esc(m.i)}">${cm.g && !m.o && m.u && tail ? `<div class="sn" style="color:${hue(m.u)}">${esc(memName(cm, m.u))}</div>` : ""}${m.fw ? `<div class="fwl">${ic("fwd", 12)} Forwarded</div>` : ""}${m.r ? `<div class="q" data-j="${esc(m.r.i)}">${esc(m.r.x)}</div>` : ""}${bubbleBody(m)}<span class="meta">${m.st ? ic("star", 11) + " " : ""}${clock(m.t)}${m.o && !m.d ? " " + ic(m.q ? "clock" : "check", 13) : ""}</span>${re ? `<span class="re">${esc(re)}</span>` : ""}</div>`;
+    out += `<div class="b ${m.o ? "o" : "i"}${tail ? " tail" : ""}${m.d ? " d" : ""}${selSet.has(m.i) ? " sel" : ""}" data-i="${esc(m.i)}">${cm.g && !m.o && m.u && tail ? `<div class="sn" style="color:${hue(m.u)}">${esc(memName(cm, m.u))}</div>` : ""}${m.fw ? `<div class="fwl">${ic("fwd", 12)} Forwarded</div>` : ""}${m.r ? `<div class="q" data-j="${esc(m.r.i)}">${esc(m.r.x)}</div>` : ""}${bubbleBody(m)}<span class="meta">${m.st ? ic("star", 11) + " " : ""}${m.ed ? "edited " : ""}${clock(m.t)}${m.o && !m.d ? ` <span class="${m.rd ? "rdk" : ""}">${ic(m.q || m.mq ? "clock" : m.dl ? "check2" : "check", 13)}</span>` : ""}</span>${re ? `<span class="re">${esc(re)}</span>` : ""}</div>`;
   }
   m2.innerHTML = out; hydrate();
   if (fresh) { fresh = false; const nw = m2.querySelector(".nw"); if (nw) nw.scrollIntoView({ block: "center" }); else m2.scrollTop = 1e9; } else m2.scrollTop = atEnd ? 1e9 : prev;
-  $("dn").hidden = !dnN;
+  $("dn").hidden = !dnN; pinBar(); markRead();
 }
 function openChat(id) {
-  cur = id; replyTo = null; $("rb").hidden = true; $("csq").value = ""; $("csq").hidden = true;
+  cur = id; replyTo = null; if (editing) { editing = null; $("inp").value = ""; } $("rb").hidden = true; $("csq").value = ""; $("csq").hidden = true;
   const c = contacts()[id];
   divAt = c.ur ? c.uf : 0; divN = c.ur || 0; if (c.ur) saveContact(id, { ur: 0, uf: 0 }); fresh = true; selMode = false; selSet.clear(); $("sb").hidden = true; document.querySelector("#chat footer").hidden = false; $("inp").value = c.dr || ""; syncBar();
   $("cname").textContent = c.name; $("chav").innerHTML = avatar(c, c.name); $("cabout").textContent = c.g ? groupSub(c) : isRecipient(c) ? "Channel · " + nameOf(c.own) : c.ch ? c.mem.filter((x) => x.st === "ok").length + " joined of " + c.mem.length : c.b ? c.mem.length + " recipients" : c.about || ""; $("req").hidden = c.state !== "pending" || !!c.relink; $("relink").hidden = !c.relink; $("warn").hidden = !c.warn; applyWp(c);
   const ro = isRecipient(c); document.querySelector("#chat footer").hidden = ro; $("rono").hidden = !ro || c.st === "inv"; $("chinv").hidden = !(ro && c.st === "inv" && !c.left);
-  renderMsgs(); show("chat");
+  renderMsgs(); show("chat"); markRead();
 }
 
 async function send() {
+  if (editing) return doEdit();
   const x = $("inp").value.trim(), id = cur; if (!x || !id) return;
   if (contacts()[id]?.old) return toast("Old chat from a backup. Add this contact again.");
   if (contacts()[id]?.left) return toast("You left this group");
@@ -123,14 +126,25 @@ async function send() {
 }
 let flushing = false;
 async function flushQ() {
-  if (flushing) return; flushing = true;
+  if (flushing || vault.locked()) return; flushing = true;
   try {
     for (const id of Object.keys(contacts())) for (const m of chat(id).filter((x) => x.o && x.q)) {
       try { await tx(id, { k: "m", i: m.i, x: m.x, n: pref("v.n", "contacts") !== "none" ? myName() : "", ...(m.r && { r: m.r }), ...(m.fw && { fw: 1 }) }); patchMsg(id, m.i, (x) => { delete x.q; }); playSent(); if (cur === id) renderMsgs(); } catch { break; } // keep this chat in order, carry on with the others
     }
+    for (const id of Object.keys(contacts())) for (const m of chat(id).filter((x) => x.o && x.mq && !contacts()[id].old && !contacts()[id].left)) { try { await pushChunks(id, m.i); if (cur === id) renderMsgs(); } catch { break; } }
   } finally { flushing = false; }
 }
 setInterval(flushQ, 15000); addEventListener("online", flushQ);
+// Export: a plain text file the person chooses to save or share (it is NOT encrypted, so the person is told).
+async function exportChat(id) {
+  const c = contacts()[id]; if (!confirm(t("The exported file is plain text and not encrypted. Continue?", "The exported file is plain text and not encrypted. Continue?"))) return;
+  const L = chat(id).filter((m) => !m.s).map((m) => { const d = new Date(m.t), who = m.o ? "You" : c.g || c.b ? memName(c, m.u) : c.name; return `[${d.toLocaleDateString()}, ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}] ${who}: ${m.d ? "(deleted)" : m.mt ? "<" + ({ img: "photo", doc: "file " + (m.fn || ""), voice: "voice message", card: "contact" }[m.mt] || m.mt) + ">" + (m.cap ? " " + m.cap : "") : m.x}${m.ed ? " (edited)" : ""}`; });
+  const text = `BlinQ chat with ${c.name}\n\n` + L.join("\n") + "\n", name = "blinq-chat-" + c.name.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 30) + ".txt";
+  try {
+    if (Capacitor.isNativePlatform()) { const r = await Filesystem.writeFile({ path: name, data: btoa(unescape(encodeURIComponent(text))), directory: Directory.Cache }); await Share.share({ title: name, url: r.uri }); }
+    else { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" })); a.download = name; a.click(); }
+  } catch (e) { if (!/cancel/i.test(String(e.message))) toast("Couldn't export: " + e.message); }
+}
 function chatMenu() {
   const id = cur, c = contacts()[id], set = (p) => { saveContact(id, p); openChat(id); };
   sheet([
@@ -138,7 +152,9 @@ function chatMenu() {
     [c.arch ? "Unarchive" : "🗄 Archive", () => { saveContact(id, { arch: !c.arch }); show("list"); }],
     [c.mute ? "🔔 Unmute" : "🔇 Mute", () => muteMenu(id, c)],
     ["🎨 Chat theme", () => wpMenu(id)],
-    ...(c.g || c.b ? [] : chatExtra.map((f) => f(id, c))),
+    [c.lock ? "🔓 Unlock chat" : "🔒 Lock chat", () => { if (!c.lock && !pinSet()) return toast(t("Set a PIN first (You → Privacy)", "Set a PIN first (You → Privacy)")); saveContact(id, { lock: c.lock ? 0 : 1 }); if (!c.lock) { cur = null; show("list"); toast(t("Chat locked. Open it from the menu → Locked chats", "Chat locked. Open it from the menu → Locked chats")); } else openChat(id); }],
+    ["📤 Export chat", () => exportChat(id)],
+    ...(c.g || c.b ? (c.g && c.adm?.includes(me.id) && !c.left ? [["⏳ Disappearing messages" + (c.dis ? ": " + DIS[c.dis] : ""), () => sheet([["Off", 0], ["1 hour", 3600], ["1 day", 86400], ["7 days", 604800]].map(([l, s]) => [l, () => setDis(id, s, true)]))]] : []) : chatExtra.map((f) => f(id, c))),
   ]);
 }
 
@@ -157,6 +173,46 @@ function unpark(tag) {
   const all = load("blinq.inbox", {}); delete all[tag]; localStorage.setItem("blinq.inbox", JSON.stringify(all));
 }
 
+// ---- v0.18.0: receipts, edit, pin ----
+const ids50 = (a) => (Array.isArray(a) ? a : []).filter(isMsgId).slice(0, 50);
+function gotReceipt(f, p, c) {
+  if (!c || c.state !== "ok" || c.g || c.b) return; const set = new Set(ids50(p.i)), rd = p.s === "r" && pref("rr", "1") === "1"; if (!set.size || (p.s !== "d" && !rd)) return;
+  const m = chat(f); let ch = false; for (const x of m) if (x.o && set.has(x.i)) { if (!x.dl) { x.dl = 1; ch = true; } if (rd && !x.rd) { x.rd = 1; ch = true; } } if (ch) saveChat(f, m);
+}
+// Tell the sender which of their messages I have read (only if my "Read receipts" switch is on).
+function markRead() {
+  const c = contacts()[cur]; if (!cur || curView !== "chat" || document.hidden || pref("rr", "1") !== "1" || !c || c.state !== "ok" || c.g || c.b) return;
+  const m = chat(cur), un = m.filter((x) => !x.o && !x.s && !x.d && x.i && !x.rs); if (!un.length) return;
+  un.forEach((x) => (x.rs = 1)); saveChat(cur, m); const id = cur;
+  for (let i = 0; i < un.length; i += 50) tx1(id, { k: "rc", s: "r", i: un.slice(i, i + 50).map((x) => x.i) }).catch(() => {});
+}
+document.addEventListener("visibilitychange", () => !document.hidden && markRead());
+const EDIT_MS = 15 * 60 * 1000;
+const canEdit = (m) => m.o && !m.d && !m.s && !m.mt && !m.card && Date.now() - m.t < EDIT_MS;
+function gotEdit(chatId, f, p) {
+  if (!isMsgId(p.i)) return; patchMsg(chatId, p.i, (x) => { if (!x.o && !x.d && !x.mt && (x.u || chatId) === f) { x.x = String(p.x).slice(0, 5000); x.ed = 1; } });
+}
+function gotPin(chatId, f, p) {
+  const c = contacts()[chatId]; if (!c || !isMsgId(p.i) || !chat(chatId).some((x) => x.i === p.i)) return;
+  saveContact(chatId, { pm: p.on ? p.i : c.pm === p.i ? "" : c.pm });
+}
+let editing = null;
+function startEdit(m) { editing = m.i; replyTo = null; $("rbt").textContent = "✎ Editing message"; $("rb").hidden = false; $("inp").value = m.x; syncBar(); $("inp").focus(); }
+const stopEdit = () => { if (editing) { editing = null; $("inp").value = ""; syncBar(); } $("rb").hidden = true; };
+function doEdit() {
+  const id = cur, x = $("inp").value.trim(), m = chat(id).find((y) => y.i === editing); editing = null; $("rb").hidden = true; $("inp").value = ""; syncBar();
+  if (!m || !x || x === m.x || !canEdit(m)) return renderMsgs();
+  patchMsg(id, m.i, (y) => { y.x = x; y.ed = 1; }); renderMsgs();
+  if (!m.q) tx(id, { k: "ed", i: m.i, x }).catch((er) => toast(er.message));
+}
+function togglePin(m) {
+  const id = cur, c = contacts()[id], on = c.pm !== m.i; saveContact(id, { pm: on ? m.i : "" }); renderMsgs();
+  tx(id, { k: "pn", i: m.i, on: on ? 1 : 0 }).catch((er) => toast(er.message));
+}
+function pinBar() {
+  const c = contacts()[cur] || {}, m = c.pm && chat(cur).find((x) => x.i === c.pm && !x.d); $("pinb").hidden = !m;
+  if (m) { $("pinb").dataset.i = m.i; $("pint").textContent = m.mt ? "📎 " + (m.cap || m.fn || m.mt) : m.x.slice(0, 80); }
+}
 async function handle(f, text) {
   const c = contacts()[f];
   if (c?.state === "blocked") return;
@@ -168,7 +224,11 @@ async function handle(f, text) {
     if (!c) saveContact(f, { name: peerName(p.n) || "BlinQ " + f.slice(0, 5), state: "pending" });
     addMsg(f, { i: isMsgId(p.i) ? p.i : uid(), o: 0, x: String(p.x), t: Date.now(), ...(c?.dis && { exp: Date.now() + c.dis * 1000 }), ...quoted(p.r), ...(p.fw && { fw: 1 }) });
     if (!c?.mute) playRecv(f); bump(f);
-  } else if (k === "re") { patchMsg(f, p.i, (x) => (x.re = { ...x.re, them: String(p.e).slice(0, 8) })); reactNote(f, f, p.i, p.e); }
+    if (c?.state === "ok" && !c.g && !c.b) tx1(f, { k: "rc", s: "d", i: [isMsgId(p.i) ? p.i : ""].filter(Boolean) }).catch(() => {}); // delivered
+  } else if (k === "rc") gotReceipt(f, p, c);
+  else if (k === "ed") gotEdit(f, f, p);
+  else if (k === "pn") gotPin(f, f, p);
+  else if (k === "re") { patchMsg(f, p.i, (x) => (x.re = { ...x.re, them: String(p.e).slice(0, 8) })); reactNote(f, f, p.i, p.e); }
   else if (k === "del") patchMsg(f, p.i, (x) => { if (!x.o) { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: GONE, d: 1, re: {} }); } });
   else if (k === "dis" && c && [0, 3600, 86400, 604800].includes(p.s)) setDis(f, p.s, false);
   else if (k === "pf") gotProfile(f, p);
@@ -247,7 +307,7 @@ const onMsg = (m) => run(async () => {
   try { return await receive(String(m.d).slice(-48), m.d); }
   catch { return false; } // storage failure: leave it on the relay
 });
-const retryInbox = () => run(async () => { for (const tag of Object.keys(load("blinq.inbox", {}))) await receive(tag); });
+const retryInbox = () => vault.locked() ? 0 : run(async () => { for (const tag of Object.keys(load("blinq.inbox", {}))) await receive(tag); });
 setInterval(retryInbox, 30000);
 
 async function addFromText(txt) {
@@ -374,6 +434,7 @@ const IC = {
   save: '<path d="M12 4v11M8 11l4 4 4-4"/><path d="M5 19h14"/>',
   copy: '<rect x="8" y="8" width="11" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h1"/>',
   check: '<path d="M5 12l4 4 10-10"/>',
+  check2: '<path d="M1.5 12.5l4 4 9-10M9.5 15.5l1.5 1.5 9-10.5"/>',
   smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
   camera: '<path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><circle cx="12" cy="13.5" r="3.5"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
@@ -414,8 +475,8 @@ function applyLang() {
 function renderList() {
   const f = $("sq").value.toLowerCase();
   $("chips").innerHTML = [["all", "All"], ["unread", "Unread"], ["fav", "Favourites"]].map(([k, l]) => `<button data-f="${k}" class="${lf === k ? "on" : ""}">${l}</button>`).join("");
-  $("ltitle").textContent = showArch ? t("Archived", "Archived") : t("Chats", "Chats");
-  const rows = Object.entries(contacts()).filter(([, v]) => v.state !== "blocked" && !!v.arch === showArch).filter(([, v]) => lf === "all" || (lf === "unread" ? v.ur : v.fav))
+  $("ltitle").textContent = showLocked ? t("Locked chats", "Locked chats") : showArch ? t("Archived", "Archived") : t("Chats", "Chats");
+  const rows = Object.entries(contacts()).filter(([, v]) => v.state !== "blocked" && (showLocked ? !!v.lock : !v.lock) && !!v.arch === showArch).filter(([, v]) => lf === "all" || (lf === "unread" ? v.ur : v.fav))
     .map(([id, v]) => ({ id, v, m: chat(id).at(-1) }))
     .filter(({ v, m }) => !f || v.name.toLowerCase().includes(f) || m?.x.toLowerCase().includes(f))
     .sort((a, b) => !!b.v.pin - !!a.v.pin || (b.m?.t || 0) - (a.m?.t || 0))
@@ -519,13 +580,25 @@ const visRow = (k, l) => ({ l, v: VIS()[pref("v." + k, "contacts")], f: () => ch
 const optSheet = (opts, key, title, dflt) => choose(title, opts, pref(key, dflt), (v) => { setPref(key, v); refreshPg(); applyTheme(); applyLang(); });
 const AL = () => [[0, t("Immediately", "Immediately")], [30, t("30 seconds", "30 seconds")], [60, t("1 minute", "1 minute")], [300, t("5 minutes", "5 minutes")]];
 const onOff = (k) => (pref(k, "0") === "1" ? t("On", "On") : t("Off", "Off"));
+async function turnOnEnc() {
+  if (!pinSet()) return toast(t("Set a PIN first", "Set a PIN first"));
+  if (!confirm(t("Chats, contacts and keys on this phone will be encrypted with your PIN. If you forget the PIN, this data cannot be recovered. A 8-digit PIN is much stronger than 4 digits. Continue?", "Chats, contacts and keys on this phone will be encrypted with your PIN. If you forget the PIN, this data cannot be recovered. A 8-digit PIN is much stronger than 4 digits. Continue?"))) return;
+  const pin = prompt(t("Enter your PIN", "Enter your PIN")) || ""; if (!(await verifyPin(pin))) return toast(t("Wrong PIN", "Wrong PIN"));
+  try { await vault.enable(pin); await mremap(); toast(t("Data encryption is on", "Data encryption is on")); } catch (e) { toast("Could not turn on: " + e.message); }
+  refreshPg();
+}
+async function turnOffEnc(quiet) {
+  if (!quiet && !(await verifyPin(prompt(t("Enter your PIN", "Enter your PIN")) || ""))) return toast(t("Wrong PIN", "Wrong PIN"));
+  try { if (vault.disable()) { await mremap(); vault.finishDisable(); } if (!quiet) toast(t("Data encryption is off", "Data encryption is off")); } catch (e) { toast("Could not turn off: " + e.message); }
+  refreshPg();
+}
 async function changePin() {
   if (pinSet() && !(await verifyPin(prompt(t("Current PIN", "Current PIN")) || ""))) return toast(t("Wrong PIN", "Wrong PIN"));
   const p = prompt(t("New PIN (4-8 digits)", "New PIN (4-8 digits)"));
   if (!/^\d{4,8}$/.test(p || "")) return toast(t("Enter a 4-8 digit PIN", "Enter a 4-8 digit PIN"));
-  await setPin(p); toast(t("PIN set", "PIN set")); refreshPg();
+  try { await setPin(p, await vault.rewrap(p)); } catch (e) { return toast("PIN not changed: " + e.message); } toast(t("PIN set", "PIN set")); refreshPg();
 }
-async function offPin() { if (!(await verifyPin(prompt("PIN") || ""))) return toast(t("Wrong PIN", "Wrong PIN")); setPref("pin", ""); setPref("bio", "0"); setPref("plen", "0"); refreshPg(); }
+async function offPin() { if (!(await verifyPin(prompt("PIN") || ""))) return toast(t("Wrong PIN", "Wrong PIN")); if (vault.encrypted()) await turnOffEnc(true); setPref("pin", ""); setPref("bio", "0"); setPref("plen", "0"); refreshPg(); }
 async function toggleBio() {
   if (!pinSet()) return toast(t("Set a PIN first", "Set a PIN first"));
   if (pref("bio", "0") === "1") { setPref("bio", "0"); return refreshPg(); }
@@ -542,8 +615,10 @@ const PG = {
       { i: "lock", l: t("App lock (PIN)", "App lock (PIN)"), v: pinSet() ? t("On", "On") : t("Off", "Off"), f: () => choose(t("App lock (PIN)", "App lock (PIN)"), [["set", t("Set / change PIN", "Set / change PIN")], ...(pinSet() ? [["off", t("Turn off PIN", "Turn off PIN")]] : [])], null, (v) => (v === "set" ? changePin() : offPin())) },
       { l: t("Biometric", "Biometric"), v: onOff("bio"), f: toggleBio },
       { l: t("Auto-lock", "Auto-lock"), v: (AL().find(([s]) => String(s) === pref("al", "30")) || [])[1], f: () => optSheet(AL(), "al", t("Auto-lock", "Auto-lock"), "30") },
+      { l: t("Encrypt data on this phone", "Encrypt data on this phone"), v: vault.encrypted() ? "On" : "Off", f: () => (vault.encrypted() ? turnOffEnc() : turnOnEnc()) },
       { l: t("10 wrong PINs erase all data", "10 wrong PINs erase all data") },
     ]);
+    card(b, [{ l: t("Read receipts", "Read receipts"), v: pref("rr", "1") === "1" ? "On" : "Off", f: () => { setPref("rr", pref("rr", "1") === "1" ? "0" : "1"); refreshPg(); } }, { l: t("If off, you will not see others' read receipts either", "If off, you will not see others' read receipts either") }]);
     card(b, [{ l: t("Blocked contacts", "Blocked contacts"), v: String(Object.values(contacts()).filter((c) => c.state === "blocked").length), f: () => openPg("blocked") }]);
   }],
   blocked: [["Blocked contacts", "Blocked contacts"], (b) => {
@@ -604,7 +679,7 @@ const openField = (k) => { fieldKey = k; openPg("field"); };
 function openPg(k) { curPg = k; const [[b, e], fn] = PG[k]; $("pgt").textContent = t(b, e); $("pgb").innerHTML = ""; fn($("pgb")); show("pg"); }
 const refreshPg = () => curPg && openPg(curPg);
 
-$("dotsb").onclick = () => dropdown($("dotsb"), [[showArch ? t("Chats", "Chats") : t("Archived chats", "Archived chats"), () => { showArch = !showArch; renderList(); }], [t("Add contact", "Add contact"), () => openAdd(false)], ["New group", () => newGroupPanel("g")]]);
+$("dotsb").onclick = () => dropdown($("dotsb"), [[showLocked ? t("Chats", "Chats") : t("Locked chats", "Locked chats"), async () => { if (showLocked) { showLocked = false; return renderList(); } if (!pinSet()) return toast(t("Set a PIN first (You → Privacy)", "Set a PIN first (You → Privacy)")); if (!(await verifyPin(prompt(t("Enter your PIN", "Enter your PIN")) || ""))) return toast(t("Wrong PIN", "Wrong PIN")); showLocked = true; showArch = false; renderList(); }], [showArch ? t("Chats", "Chats") : t("Archived chats", "Archived chats"), () => { showArch = !showArch; renderList(); }], [t("Add contact", "Add contact"), () => openAdd(false)], ["New group", () => newGroupPanel("g")]]);
 $("shareqr").innerHTML = ic("share", 24); $("saveqr").innerHTML = ic("save", 24);
 $("scanb").onclick = () => openAdd(false);
 $("addb").onclick = () => openAdd(true);
@@ -613,7 +688,8 @@ $("csb").onclick = () => { $("csq").hidden = !$("csq").hidden; $("csq").value = 
 $("csq").oninput = renderMsgs;
 $("menu").onclick = chatMenu;
 $("msgs").onclick = (e) => { const b = e.target.closest(".b"); if (b) msgMenu(b.dataset.i); };
-$("rbx").onclick = () => { replyTo = null; $("rb").hidden = true; };
+$("pinb").onclick = () => jump($("pinb").dataset.i);
+$("rbx").onclick = () => { replyTo = null; $("rb").hidden = true; stopEdit(); };
 $("back").onclick = () => { cur = null; show("list"); };
 $("back2").onclick = () => { stopCam(); show(lastMain); };
 $("pgback").onclick = () => goBack();
@@ -640,16 +716,18 @@ async function hashPin(pin, salt) {
   const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: new TextEncoder().encode(salt), iterations: 200000, hash: "SHA-256" }, k, 256);
   return btoa(String.fromCharCode(...new Uint8Array(bits)));
 }
-async function setPin(p) { const s = rnd(); setPref("pin", s + ":" + (await hashPin(p, s))); setPref("plen", p.length); }
+async function setPin(p, alsoStore) { const s = rnd(), h = await hashPin(p, s); if (alsoStore) alsoStore(); setPref("pin", s + ":" + h); setPref("plen", p.length); }
 async function verifyPin(p) { const [s, h] = pref("pin", ":").split(":"); return !!p && (await hashPin(p, s)) === h; }
-const unlock = () => { setPref("fails", "0"); $("lock").hidden = true; purge(); };
+let bootUnlocked = null;
+const unlock = () => { setPref("fails", "0"); $("lock").hidden = true; if (bootUnlocked) { bootUnlocked(); bootUnlocked = null; } purge(); };
 let pinBuf = "";
 const dots = () => ($("dots").textContent = "●".repeat(pinBuf.length) || "—");
-async function tryBio() { if (pref("bio", "0") !== "1") return; try { await BiometricAuth.authenticate({ reason: "Unlock BlinQ" }); unlock(); } catch {} }
-function lock() { if (!pinSet()) return; $("lock").hidden = false; buildKp(); pinBuf = ""; dots(); $("lerr").textContent = ""; $("bio").hidden = pref("bio", "0") !== "1"; tryBio(); }
+async function tryBio() { if (pref("bio", "0") !== "1" || vault.locked()) return; try { await BiometricAuth.authenticate({ reason: "Unlock BlinQ" }); unlock(); } catch {} }
+function lock() { if (!pinSet()) return; if (showLocked) { showLocked = false; renderList(); } $("lock").hidden = false; buildKp(); pinBuf = ""; dots(); $("lerr").textContent = ""; $("bio").hidden = pref("bio", "0") !== "1" || vault.locked(); tryBio(); }
 
 // Disappearing messages মেসেজ
 function purge() {
+  if (vault.locked()) return;
   const n = Date.now();
   Object.entries(contacts()).forEach(([id, c]) => { if (c.mute > 1 && c.mute < n) saveContact(id, { mute: false }); });
   for (const id of Object.keys(contacts())) { const m = chat(id), k = m.filter((x) => !x.exp || x.exp > n); if (k.length !== m.length) { m.filter((x) => x.mid && x.exp && x.exp <= n).forEach((x) => mdel("m:" + x.mid)); saveChat(id, k); } }
@@ -665,7 +743,10 @@ chatExtra.push((id, c) => ["⏳ Disappearing messages" + (c.dis ? ": " + DIS[c.d
 chatExtra.push((id, c) => ["🔐 Safety code", () => { const s = safety(id); alert(s ? `You and ${c.name}'s code (must be identical on both phones):\n\n${s}\n\nCompare in person or by phone.` : "Code not ready yet, exchange a message first."); }]);
 
 $("unl").onclick = async () => {
-  if (await verifyPin(pinBuf)) { if (!plen()) setPref("plen", pinBuf.length); return unlock(); }
+  if (await verifyPin(pinBuf)) {
+    if (vault.locked() && !(await vault.unlock(pinBuf))) { $("lerr").textContent = "Could not unlock the data. Try again."; pinBuf = ""; dots(); return; }
+    if (!plen()) setPref("plen", pinBuf.length); if (vault.encrypted()) { try { vault.migrate(); mremap(); } catch {} } return unlock();
+  }
   const n = +pref("fails", "0") + 1; setPref("fails", n);
   if (n >= 10) return wipe();
   $("lerr").textContent = `Wrong PIN (${10 - n} tries left)`; pinBuf = ""; dots();
@@ -787,7 +868,7 @@ function closeMM() { $("mm").hidden = true; $("mm").innerHTML = ""; }
 function openMsgMenu(i, el) {
   const m = chat(cur).find((x) => x.i === i); if (!m || m.s) return;
   const r = el.getBoundingClientRect(), mine = !!m.o, mm = $("mm");
-  const items = m.d ? [["Delete", "trash", () => delMenu(m), 1]] : [["Reply", "reply", () => startReply(m)], ["Copy", "copy", () => copyMsg(m)], ["Forward", "fwd", () => fwPick(m)], [m.st ? "Unstar" : "Star", "star", () => toggleStar(m)], ["Select", "check", () => startSelect(m)], ["Delete", "trash", () => delMenu(m), 1]];
+  const items = m.d ? [["Delete", "trash", () => delMenu(m), 1]] : [["Reply", "reply", () => startReply(m)], ["Copy", "copy", () => copyMsg(m)], ["Forward", "fwd", () => fwPick(m)], [m.st ? "Unstar" : "Star", "star", () => toggleStar(m)], ...(canEdit(m) && !isRecipient(contacts()[cur]) ? [["Edit", "pencil", () => startEdit(m)]] : []), ...(isRecipient(contacts()[cur]) ? [] : [[contacts()[cur]?.pm === m.i ? "Unpin" : "Pin", "pin", () => togglePin(m)]]), ["Select", "check", () => startSelect(m)], ["Delete", "trash", () => delMenu(m), 1]];
   mm.innerHTML = `<div class="mmw" style="${mine ? `right:${innerWidth - r.right}px;align-items:flex-end` : `left:${r.left}px;align-items:flex-start`}">${m.d ? "" : `<div class="ebar">${QUICK.map((e) => `<button data-e="${e}" class="${m.re?.me === e ? "sel" : ""}">${e}</button>`).join("")}<button data-e="+" class="pl">${ic("plus", 20)}</button></div>`}<div class="bclone" style="width:${r.width}px">${el.outerHTML}</div><div class="mlist">${items.map(([l, ico, , red], k) => `<button data-k="${k}" class="${red ? "red" : ""}"><span>${esc(l)}</span>${ic(ico, 20)}</button>`).join("")}</div></div>`;
   mm.hidden = false; hydrate(mm);
   const w = mm.firstElementChild, bar = w.querySelector(".ebar"), sat = parseFloat(document.documentElement.style.getPropertyValue("--sat")) || 0;
@@ -876,11 +957,24 @@ async function shrink(file, max = 1280, q = 0.68) {
   return { url: c.toDataURL("image/jpeg", q), w, h };
 }
 // ছবি টুকরো করে (প্রতিটি আলাদা এনক্রিপ্টেড মেসেজ) পাঠানো হয়, প্রাপকের ফোনে জোড়া লাগে
+// Media is saved first, then sent in chunks. If the network drops, the message stays queued and resumes from the last chunk.
+const dsx = (id) => (contacts()[id]?.dis ? { exp: Date.now() + contacts()[id].dis * 1000 } : {});
+const nmx = () => (pref("v.n", "contacts") !== "none" ? myName() : "");
+async function pushChunks(id, i) {
+  const m = chat(id).find((x) => x.i === i); if (!m?.mq) return;
+  const url = await mget("m:" + m.mid); if (!url) { patchMsg(id, i, (x) => { delete x.mq; delete x.mqn; }); return; }
+  const b64 = url.split(",")[1], total = Math.ceil(b64.length / CHUNK);
+  for (let q = m.mqn || 0; q < total; q++) { await tx(id, { k: "mc", i: m.mid, q, c: total, d: b64.slice(q * CHUNK, (q + 1) * CHUNK), ...(q === 0 && m.mq) }); patchMsg(id, i, (x) => { x.mqn = q + 1; }); }
+  patchMsg(id, i, (x) => { delete x.mq; delete x.mqn; });
+}
+async function queueMedia(id, msg, mq) {
+  addMsg(id, { ...msg, mq }); if (cur === id) { fresh = false; renderMsgs(); $("msgs").scrollTop = 1e9; }
+  try { await pushChunks(id, msg.i); playSent(); } catch (e) { toast(/fetch|network|load failed|Relay 5/i.test(e.message) ? "No connection. It will be sent when you are online." : e.message); }
+  if (cur === id) renderMsgs();
+}
 async function sendImage(id, url, w, h, caption = "", extra = {}) {
-  const b64 = url.split(",")[1], total = Math.ceil(b64.length / CHUNK), mid = uid() + uid();
-  await mput("m:" + mid, url);
-  for (let q = 0; q < total; q++) await tx(id, { k: "mc", i: mid, q, c: total, d: b64.slice(q * CHUNK, (q + 1) * CHUNK), ...(q === 0 && { w, h, cap: caption.slice(0, 500), nm: pref("v.n", "contacts") !== "none" ? myName() : "", ...(extra.fw && { fw: 1 }) }) });
-  addMsg(id, { i: uid(), o: 1, x: caption || "📷 Photo", cap: caption, t: Date.now(), mt: "img", mid, w, h, ...extra, ...(contacts()[id]?.dis && { exp: Date.now() + contacts()[id].dis * 1000 }) });
+  const mid = uid() + uid(); await mput("m:" + mid, url);
+  await queueMedia(id, { i: uid(), o: 1, x: caption || "📷 Photo", cap: caption, t: Date.now(), mt: "img", mid, w, h, ...extra, ...dsx(id) }, { w, h, cap: caption.slice(0, 500), nm: nmx(), ...(extra.fw && { fw: 1 }) });
 }
 async function gotChunk(f, p, gid) {
   if (!isMsgId(p.i) || !Number.isInteger(p.q) || !Number.isInteger(p.c) || p.c < 1 || p.c > 40 || p.q < 0 || p.q >= p.c || typeof p.d !== "string" || p.d.length > 30000) return;
@@ -892,7 +986,7 @@ async function gotChunk(f, p, gid) {
   const meta = (await mget(key + "meta")) || {}; let b64 = ""; for (let n = 0; n < p.c; n++) b64 += (await mget(key + n)) || "";
   for (let n = 0; n < p.c; n++) await mdel(key + n); await mdel(key + "meta");
   if (!/^[A-Za-z0-9+/=]+$/.test(b64) || b64.length > 1.2e6) return;
-  const isDoc = meta.dt === "doc", isV = meta.dt === "voice", mime = isV ? "audio/x-adpcm" : isDoc ? (/^[a-z]+\/[a-z0-9.+-]+$/i.test(meta.mime || "") ? meta.mime : "application/octet-stream") : "image/jpeg", mid = f.slice(0, 6) + p.i; await mput("m:" + mid, `data:${mime};base64,` + b64);
+  const isDoc = meta.dt === "doc", isV = meta.dt === "voice", mime = isV ? "audio/x-adpcm" : isDoc ? (/^[a-z]+\/[a-z0-9.+-]+$/i.test(meta.mime || "") ? meta.mime : "application/octet-stream") : "image/jpeg", mid = f.slice(0, 6) + p.i; if (chat(gid || f).some((x) => x.mid === mid)) return; await mput("m:" + mid, `data:${mime};base64,` + b64);
   addMsg(gid || f, { i: uid(), o: 0, ...(gid && { u: f }), t: Date.now(), mid, ...(isV ? { x: "🎤 Voice message", mt: "voice", dur: meta.dur, ns: meta.ns, wf: meta.wf } : isDoc ? { x: "📄 " + (meta.fn || "File"), mt: "doc", fn: meta.fn, fs: Math.round(b64.length * 0.75), mime } : { x: meta.cap || "📷 Photo", cap: meta.cap || "", mt: "img", w: meta.w, h: meta.h }), ...(meta.fw && { fw: 1 }), ...(c.dis && { exp: Date.now() + c.dis * 1000 }) });
   if (!c.mute) playRecv(gid || f); bump(gid || f);
 }
@@ -937,9 +1031,9 @@ function banner(id, text) {
   const c = contacts()[id], m = chat(id).at(-1);
   if (!c || !m || c.mute || document.hidden || !$("lock").hidden || (!text && !showOn(id))) return;
   const b = $("bn");
-  b.innerHTML = `${avatar(c, c.name)}<div class="rt"><b></b><small></small></div>`;
-  b.querySelector("b").textContent = c.name;
-  b.querySelector("small").textContent = text || (c.g && m.u ? memName(c, m.u) + ": " : "") + String(m.x).slice(0, 120);
+  b.innerHTML = `${c.lock ? "" : avatar(c, c.name)}<div class="rt"><b></b><small></small></div>`;
+  b.querySelector("b").textContent = c.lock ? "BlinQ" : c.name;
+  b.querySelector("small").textContent = c.lock ? "New message" : text || (c.g && m.u ? memName(c, m.u) + ": " : "") + String(m.x).slice(0, 120);
   b.dataset.id = id; b.hidden = false;
   clearTimeout(bnTimer); bnTimer = setTimeout(hideBanner, 4000);
 }
@@ -985,10 +1079,8 @@ async function shareBlob(mid, fn) {
   catch (e) { if (!/cancel/i.test(String(e.message))) toast("Couldn't open: " + e.message); }
 }
 async function sendDoc(id, srcMid, fn, fs, mime, extra = {}) {
-  const url = await mget("m:" + srcMid), b64 = url.split(",")[1], total = Math.ceil(b64.length / CHUNK), mid = uid() + uid();
-  await mput("m:" + mid, url);
-  for (let q = 0; q < total; q++) await tx(id, { k: "mc", i: mid, q, c: total, d: b64.slice(q * CHUNK, (q + 1) * CHUNK), ...(q === 0 && { dt: "doc", fn, mime, nm: pref("v.n", "contacts") !== "none" ? myName() : "", ...(extra.fw && { fw: 1 }) }) });
-  addMsg(id, { i: uid(), o: 1, x: "📄 " + fn, t: Date.now(), mt: "doc", mid, fn, fs, mime, ...extra, ...(contacts()[id]?.dis && { exp: Date.now() + contacts()[id].dis * 1000 }) });
+  const url = await mget("m:" + srcMid), mid = uid() + uid(); await mput("m:" + mid, url);
+  await queueMedia(id, { i: uid(), o: 1, x: "📄 " + fn, t: Date.now(), mt: "doc", mid, fn, fs, mime, ...extra, ...dsx(id) }, { dt: "doc", fn, mime, nm: nmx(), ...(extra.fw && { fw: 1 }) });
 }
 $("pdoc").onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ""; if (!f || !cur) return;
@@ -1103,10 +1195,8 @@ async function recStart(g) {
 }
 function recStop() { if (!rec) return null; const r = rec; rec = null; try { r.proc.disconnect(); r.src.disconnect(); r.stream.getTracks().forEach((t) => t.stop()); r.ctx.close(); } catch {} recUI(false); return r; }
 async function sendVoice(id, b64, ns, dur, wf, extra = {}) {
-  const total = Math.ceil(b64.length / CHUNK), mid = uid() + uid();
-  await mput("m:" + mid, "data:audio/x-adpcm;base64," + b64);
-  for (let q = 0; q < total; q++) await tx(id, { k: "mc", i: mid, q, c: total, d: b64.slice(q * CHUNK, (q + 1) * CHUNK), ...(q === 0 && { dt: "voice", dur, ns, wf, nm: pref("v.n", "contacts") !== "none" ? myName() : "", ...(extra.fw && { fw: 1 }) }) });
-  addMsg(id, { i: uid(), o: 1, x: "🎤 Voice message", t: Date.now(), mt: "voice", mid, dur, ns, wf, ...extra, ...(contacts()[id]?.dis && { exp: Date.now() + contacts()[id].dis * 1000 }) });
+  const mid = uid() + uid(); await mput("m:" + mid, "data:audio/x-adpcm;base64," + b64);
+  await queueMedia(id, { i: uid(), o: 1, x: "🎤 Voice message", t: Date.now(), mt: "voice", mid, dur, ns, wf, ...extra, ...dsx(id) }, { dt: "voice", dur, ns, wf, nm: nmx(), ...(extra.fw && { fw: 1 }) });
 }
 async function recFinish(send) {
   const r = recStop(); if (!r || !send) return;
@@ -1232,9 +1322,12 @@ async function gotGroup(f, p, k, c) {
     const gid = p.g, g = contacts()[gid]; if (!g || !g.g || g.left || !g.mem.some((x) => x.id === f)) return;
     const pk = peerIk(f), mi = g.mem.find((x) => x.id === f)?.ik; if (pk && mi && pk !== mi) return;
     if (k === "gl") { saveContact(gid, { mem: g.mem.filter((x) => x.id !== f) }); addMsg(gid, sys(`${memName(g, f)} left`)); }
-    else if (k === "m") { addMsg(gid, { i: isMsgId(p.i) ? p.i : uid(), o: 0, u: f, x: String(p.x), t: Date.now(), ...quoted(p.r), ...(p.fw && { fw: 1 }) }); if (!g.mute) playRecv(gid); bump(gid); }
+    else if (k === "m") { addMsg(gid, { i: isMsgId(p.i) ? p.i : uid(), o: 0, u: f, x: String(p.x), t: Date.now(), ...(g.dis && { exp: Date.now() + g.dis * 1000 }), ...quoted(p.r), ...(p.fw && { fw: 1 }) }); if (!g.mute) playRecv(gid); bump(gid); }
     else if (k === "re") { patchMsg(gid, p.i, (x) => (x.re = { ...x.re, [f]: String(p.e).slice(0, 8) })); reactNote(gid, f, p.i, p.e); }
     else if (k === "del") patchMsg(gid, p.i, (x) => { if (x.u === f) { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: GONE, d: 1, re: {} }); } });
+    else if (k === "ed") gotEdit(gid, f, p);
+    else if (k === "pn") gotPin(gid, f, p);
+    else if (k === "dis") { if (g.adm.includes(f) && [0, 3600, 86400, 604800].includes(p.s)) setDis(gid, p.s, false); }
     else if (k === "mc") await gotChunk(f, p, gid);
     else if (k === "cc") gotCard(f, p, gid);
   }
@@ -1242,7 +1335,7 @@ async function gotGroup(f, p, k, c) {
 }
 function renderGroupsTab(kind = "g") {
   const id = kind === "g" ? "grp" : "bro", name = kind === "g" ? "Groups" : "Broadcasts";
-  const items = Object.entries(contacts()).filter(([, c]) => (kind === "g" ? c.g : c.b)).sort((a, b) => (chat(b[0]).at(-1)?.t || 0) - (chat(a[0]).at(-1)?.t || 0));
+  const items = Object.entries(contacts()).filter(([, c]) => (kind === "g" ? c.g : c.b) && (!c.lock || showLocked)).sort((a, b) => (chat(b[0]).at(-1)?.t || 0) - (chat(a[0]).at(-1)?.t || 0));
   $(id).innerHTML = `<div class="top"><span></span><button class="cb pr" id="${id}-new">${ic("plus")}</button></div><h1>${name}</h1><div class="grows" id="${id}-rows"></div>`;
   $(`${id}-rows`).innerHTML = items.length ? items.map(([gid, c]) => { const m = chat(gid).at(-1); return `<div class="row" data-id="${esc(gid)}">${avatar(c, c.name)}<div class="rt"><div class="rn"><b>${kindIcon(c)}${esc(c.name)}</b><small>${m ? fmt(m.t) : ""}</small></div><small>${c.v ? "" : ""}${esc(m ? m.x : kind === "g" ? c.mem.length + " members" : c.mem.length + " recipients")}</small></div></div>`; }).join("") : `<p class="empty">No ${kind === "g" ? "groups" : "broadcast lists"} yet. Tap + to create one.</p>`;
   document.querySelectorAll(`#${id}-rows .row`).forEach((r) => (r.onclick = () => openChat(r.dataset.id)));
@@ -1296,6 +1389,8 @@ async function gotChannel(f, p, k, c) {
   } else if (ch && ch.own === f && ch.st === "ok" && !ch.left) {
     if (k === "m") { addMsg(id, { i: isMsgId(p.i) ? p.i : uid(), o: 0, u: f, x: String(p.x), t: Date.now(), ...quoted(p.r), ...(p.fw && { fw: 1 }) }); if (!ch.mute) playRecv(id); bump(id); }
     else if (k === "del") patchMsg(id, p.i, (x) => { if (x.u === f) { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: GONE, d: 1, re: {} }); } });
+    else if (k === "ed") gotEdit(id, f, p);
+    else if (k === "pn") gotPin(id, f, p);
     else if (k === "mc") await gotChunk(f, p, id);
     else if (k === "cc") gotCard(f, p, id);
   }
@@ -1369,6 +1464,8 @@ function pushToggle() {
 }
 
 (async () => {
+  await vault.init(); let coldOpened = false; // with encrypted data the PIN is asked first, so do not ask a second time
+  if (vault.locked()) { applyTheme(); await new Promise((ok) => { bootUnlocked = ok; lock(); }); coldOpened = true; }
   applyTheme();
   const first = localStorage.getItem("mess.identity.v1") ? "" : await onboarding();
   if (first === "restored" || first === "signed-in") {
@@ -1377,7 +1474,7 @@ function pushToggle() {
   }
   me = await loadOrCreateIdentity(); await initSignal();
   connect(me, onMsg, (s) => ($("st").textContent = /^Disconnected/.test(s) ? "Offline" : ""), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); rekey(); retryInbox(); });
-  applyLang(); syncBar(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); lock();
+  applyLang(); syncBar(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); if (!coldOpened) lock();
   const autoSync = () => syncNow(me).catch(() => {});
   autoSync(); setInterval(autoSync, 15000); addEventListener("online", autoSync); document.addEventListener("visibilitychange", autoSync);
   if (first === "new-permanent") signupScreen(me, (ok) => toast(ok ? "Permanent account ready" : "Not permanent yet. You → Account"));

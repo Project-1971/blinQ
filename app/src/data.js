@@ -1,7 +1,7 @@
 const L = (k, d) => JSON.parse(localStorage.getItem("blinq.d." + k) || d);
 const S = (k, v) => localStorage.setItem("blinq.d." + k, JSON.stringify(v));
 export const contacts = () => L("c", "{}");
-export const saveContact = (id, c) => { const a = contacts(); a[id] = { ...a[id], ...c }; S("c", a); };
+export const saveContact = (id, c) => { const a = contacts(); a[id] = { ...a[id], ...c, ...(("state" in c || "left" in c) && { bt: Date.now() }) }; S("c", a); }; // bt = time of the last block/unblock/leave, so sync can tell which phone changed it last
 export const chat = (id) => L("m." + id, "[]");
 export const saveChat = (id, m) => S("m." + id, m);
 export const addMsg = (id, msg) => {

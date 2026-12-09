@@ -3,7 +3,7 @@ import { signedCall, lockBox, openBox } from "./cloud.js";
 import { contacts, pref, setPref } from "./data.js";
 
 const MAX = 700 * 1024;
-const PREFS = ["handle", "nm", "rm", "ng", "rg", "nb", "tone", "tg", "tb", "about", "photo", "theme", "wp", "nop", "tone", "snd", "sndsent", "v.n", "v.p", "v.a", "fs"];
+const PREFS = ["handle", "nm", "rm", "ng", "rg", "nb", "tone", "tg", "tb", "about", "photo", "theme", "wp", "nop", "tone", "snd", "sndsent", "v.n", "v.p", "v.a", "fs", "rr"];
 const CONTACT_ID = /^([A-Za-z0-9_-]{43}|[gb][0-9a-f]{16})$/;
 const enc = new TextEncoder();
 const vaultKey = () => { const v = localStorage.getItem("blinq.vk"); return v && Uint8Array.from(atob(v), (c) => c.charCodeAt(0)); };
@@ -26,11 +26,18 @@ function serialize() {
 }
 const hash = async (s) => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s)))));
 
-// Adds what this phone is missing. Nothing local is removed. On sign-in the server's settings win.
+// Adds what this phone is missing, and takes over newer block / unblock / leave changes. Nothing else local is removed. On sign-in the server's settings win.
 function merge(remote, remoteWins) {
   const mine = contacts(), added = [];
   for (const [id, c] of Object.entries(remote.contacts || {})) {
-    if (!CONTACT_ID.test(id) || !c || typeof c.name !== "string" || mine[id]) continue;
+    if (!CONTACT_ID.test(id) || !c || typeof c.name !== "string") continue;
+    if (mine[id]) { // already known: only a newer block / unblock / leave from the other phone is taken over
+      const m = mine[id], rb = +c.bt || 0; if (rb <= (+m.bt || 0)) continue;
+      if (c.state === "blocked" && m.state !== "blocked") { m.state = "blocked"; m.bt = rb; }
+      else if (c.state === "ok" && m.state === "blocked") { m.state = "ok"; m.bt = rb; }
+      if (c.left && !m.left && m.g) { m.left = 1; m.bt = rb; }
+      continue;
+    }
     mine[id] = c;
     const k = remote.iks?.[id]; if (typeof k === "string" && !localStorage.getItem("blinq.ik." + id)) localStorage.setItem("blinq.ik." + id, k);
     if (c.state === "ok" && !c.g && !c.b) added.push(id);
