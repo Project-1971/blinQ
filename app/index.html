@@ -146,6 +146,7 @@ footer #snd{touch-action:none;-webkit-user-select:none;user-select:none}
 #dn[data-n]::after{content:attr(data-n);position:absolute;top:-8px;right:-4px;background:var(--ac);color:#fff;border-radius:10px;min-width:20px;height:20px;font-size:12px;display:grid;place-items:center;padding:0 5px}#dn{overflow:visible}
 .soon h3{margin:12px 0 4px;color:var(--tx)}.soon p{margin:0}
 #rows .soon{margin-top:12vh}.b{font-size:var(--fs,16px)}
+#pinb{display:flex;gap:8px;padding:8px 14px;background:var(--glh);color:var(--tx);font-size:14px;cursor:pointer;border-bottom:1px solid var(--bg)}#pint{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mu)}.rdk svg{color:#6ee7ff}
 .pcard{background:var(--hd);border-radius:24px;padding:22px 20px 20px;width:min(340px,100%);display:flex;flex-direction:column;align-items:center;gap:4px}.pcard b{font-size:20px;margin-top:6px}.pcard #qr{margin-top:14px}
 .ptx{text-align:center;max-width:300px}.pbt{display:flex;gap:36px}.pbt>div{display:flex;flex-direction:column;align-items:center;gap:6px}.round{width:56px;height:56px;border-radius:50%;background:var(--hd);color:var(--tx);display:grid;place-items:center;padding:0}
 </style></head><body>
@@ -157,6 +158,7 @@ footer #snd{touch-action:none;-webkit-user-select:none;user-select:none}
 <h1 id="ltitle"></h1><input id="sq" class="sq" data-p="Search|Search"><div class="chips" id="chips"></div><div id="rows"></div></div>
 <div id="grp" class="tab" hidden></div><div id="bro" class="tab" hidden></div><div id="you" class="tab" hidden></div>
 <div id="chat" hidden><header><button id="back">←</button><div class="chav" id="chav"></div><div class="ct" id="chhd"><b id="cname"></b><small id="cabout"></small></div><button id="csb"></button><button id="menu"></button></header>
+<div id="pinb" hidden><span>📌</span><span id="pint"></span></div>
 <input id="csq" class="sq" data-p="Search in chat|Search in chat" hidden>
 <div id="req" hidden><span data-l="Unknown person|Unknown person"></span> <button id="acc" data-l="Accept|Accept"></button> <button id="blk" data-l="Block|Block"></button></div>
 <div id="relink" hidden><span data-l="Messages could not be opened|Messages could not be opened"></span> <button id="rl" data-l="Reconnect|Reconnect"></button> <button id="rlb" data-l="Block|Block"></button></div>
