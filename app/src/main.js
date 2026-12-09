@@ -54,9 +54,9 @@ const sheet = (items) => {
   s.onclick = (e) => { const i = e.target.dataset?.i; if (i === undefined) return; s.hidden = true; if (i !== "x") items[i][1](); };
 };
 // Dropdown menu directly under a button (used for the Chats three-dot menu only).
-function dropdown(anchor, items) {
-  const d = $("dd"), r = anchor.getBoundingClientRect();
-  d.innerHTML = `<div class="ddm" style="left:${Math.max(8, r.left)}px;top:${r.bottom + 6}px">${items.map(([l], i) => `<button data-i="${i}">${esc(tr(l))}</button>`).join("")}</div>`;
+function dropdown(anchor, items, right) {
+  const d = $("dd"), r = anchor.getBoundingClientRect(), pos = right ? `right:${Math.max(8, innerWidth - r.right)}px` : `left:${Math.max(8, r.left)}px`;
+  d.innerHTML = `<div class="ddm" style="${pos};top:${r.bottom + 6}px;max-height:${Math.max(160, innerHeight - r.bottom - 20)}px;overflow-y:auto">${items.map(([l], i) => `<button data-i="${i}">${esc(tr(l))}</button>`).join("")}</div>`;
   d.hidden = false;
   d.onclick = (e) => { const i = e.target.dataset?.i; d.hidden = true; if (i !== undefined) items[i][1](); };
 }
@@ -147,7 +147,7 @@ async function exportChat(id) {
 }
 function chatMenu() {
   const id = cur, c = contacts()[id], set = (p) => { saveContact(id, p); openChat(id); };
-  sheet([
+  dropdown($("menu"), [
     [c.pin ? "📌 Unpin" : "📌 Pin", () => set({ pin: !c.pin })],
     [c.arch ? "Unarchive" : "🗄 Archive", () => { saveContact(id, { arch: !c.arch }); show("list"); }],
     [c.mute ? "🔔 Unmute" : "🔇 Mute", () => muteMenu(id, c)],
@@ -155,7 +155,7 @@ function chatMenu() {
     [c.lock ? "🔓 Unlock chat" : "🔒 Lock chat", () => { if (!c.lock && !pinSet()) return toast(t("Set a PIN first (You → Privacy)", "Set a PIN first (You → Privacy)")); saveContact(id, { lock: c.lock ? 0 : 1 }); if (!c.lock) { cur = null; show("list"); toast(t("Chat locked. Open it from the menu → Locked chats", "Chat locked. Open it from the menu → Locked chats")); } else openChat(id); }],
     ["📤 Export chat", () => exportChat(id)],
     ...(c.g || c.b ? (c.g && c.adm?.includes(me.id) && !c.left ? [["⏳ Disappearing messages" + (c.dis ? ": " + DIS[c.dis] : ""), () => sheet([["Off", 0], ["1 hour", 3600], ["1 day", 86400], ["7 days", 604800]].map(([l, s]) => [l, () => setDis(id, s, true)]))]] : []) : chatExtra.map((f) => f(id, c))),
-  ]);
+  ], true);
 }
 
 const applyTheme = () => { document.documentElement.style.setProperty("--fs", { s: "14px", m: "16px", l: "19px" }[pref("fs", "m")] || "16px"); document.documentElement.dataset.theme = pref("theme", "dark"); statusIcons(); applyWpVar(); };
@@ -364,11 +364,13 @@ const qrText = () => JSON.stringify({ v: 1, id: me.id, ik: myIk(), n: pref("v.n"
 const loadImg = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 // QR with the BlinQ logo in the middle. Error correction H (30%) so the logo never stops scanning.
 async function qrCanvas(px) {
-  const c = document.createElement("canvas"); await QRCode.toCanvas(c, qrText(), { width: px, margin: 1, errorCorrectionLevel: "H", color: { dark: "#1B1630", light: "#ffffff" } });
+  const c = document.createElement("canvas"); await QRCode.toCanvas(c, qrText(), { width: px, margin: 1, errorCorrectionLevel: "H", color: { dark: "#000000", light: "#ffffff" } });
   try {
     const img = await loadImg(logoUrl), x = c.getContext("2d"), L = Math.round(px * 0.2), o = (px - L) / 2, pd = Math.round(px * 0.025);
     x.fillStyle = "#fff"; x.beginPath(); x.roundRect(o - pd, o - pd, L + 2 * pd, L + 2 * pd, L * 0.25); x.fill();
-    x.save(); x.beginPath(); x.roundRect(o, o, L, L, L * 0.22); x.clip(); x.drawImage(img, o, o, L, L); x.restore();
+    const g = document.createElement("canvas"); g.width = g.height = L; const gx = g.getContext("2d"); gx.drawImage(img, 0, 0, L, L);
+    const id = gx.getImageData(0, 0, L, L), d = id.data; for (let i = 0; i < d.length; i += 4) d[i] = d[i + 1] = d[i + 2] = Math.round(d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114); gx.putImageData(id, 0, 0);
+    x.save(); x.beginPath(); x.roundRect(o, o, L, L, L * 0.22); x.clip(); x.drawImage(g, o, o, L, L); x.restore();
   } catch {}
   return c;
 }
@@ -496,13 +498,13 @@ $("rows").addEventListener("pointermove", (e) => {
   if (lpXY && Math.hypot(e.clientX - lpXY[0], e.clientY - lpXY[1]) > 10) clearTimeout(lpTimer);
   if (!rsw) return; const dx = e.clientX - rsw.x, dy = e.clientY - rsw.y;
   if (!rsw.on) { if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.5) { rsw.on = true; clearTimeout(lpTimer); try { rsw.r.setPointerCapture(e.pointerId); } catch {} } else return; }
-  rsw.d = Math.max(-140, Math.min(140, dx)); rsw.r.style.setProperty("--sx", rsw.d + "px");
-  const c = contacts()[rsw.r.dataset.id] || {}; rsw.r.dataset.hint = rsw.d < 0 ? (c.arch ? "Unarchive" : "Archive") : c.pin ? "Unpin" : "Pin"; rsw.r.dataset.sw = rsw.d < 0 ? "l" : "r"; rsw.r.dataset.go = Math.abs(rsw.d) >= 90 ? "1" : "";
+  const W = rsw.r.offsetWidth || 360; rsw.th = W * 0.5; rsw.d = Math.max(-W * 0.7, Math.min(W * 0.7, dx)); rsw.r.style.setProperty("--sx", rsw.d + "px");
+  const c = contacts()[rsw.r.dataset.id] || {}; rsw.r.dataset.hint = rsw.d < 0 ? (c.arch ? "Unarchive" : "Archive") : c.pin ? "Unpin" : "Pin"; rsw.r.dataset.sw = rsw.d < 0 ? "l" : "r"; const go = Math.abs(rsw.d) >= rsw.th; if (go && !rsw.go && navigator.vibrate) navigator.vibrate(15); rsw.go = go; rsw.r.dataset.go = go ? "1" : "";
 });
 const endRsw = () => {
-  if (!rsw) return; const { r, d, on } = rsw; rsw = null; if (!on) return; lpDone = true;
+  if (!rsw) return; const { r, d, on, th } = rsw; rsw = null; if (!on) return; lpDone = true;
   const id = r.dataset.id, c = contacts()[id];
-  if (Math.abs(d) >= 90 && c) { saveContact(id, d < 0 ? { arch: !c.arch } : { pin: !c.pin }); renderList(); } else { r.style.removeProperty("--sx"); delete r.dataset.sw; delete r.dataset.go; }
+  if (Math.abs(d) >= th && c) { saveContact(id, d < 0 ? { arch: !c.arch } : { pin: !c.pin }); renderList(); } else { r.style.removeProperty("--sx"); delete r.dataset.sw; delete r.dataset.go; }
 };
 $("rows").addEventListener("pointerup", endRsw); $("rows").addEventListener("pointercancel", endRsw);
 for (const ev of ["pointerup", "pointercancel", "pointerleave"]) $("rows").addEventListener(ev, () => { clearTimeout(lpTimer); setTimeout(() => (lpDone = false), 80); }); // the click that follows a long press is ignored
@@ -527,8 +529,9 @@ $("lsa").onclick = () => sheet([[showArch ? "Unarchive" : "🗄 Archive", () => 
 $("lsp").innerHTML = ic("pin"); $("lsm").innerHTML = ic("mute"); $("lsf").innerHTML = ic("star"); $("lsd").innerHTML = ic("trash"); $("lsa").innerHTML = ic("dots2");
 
 // প্রোফাইল শেয়ার
-const profilePayload = () => { const v = (k) => pref("v." + k, "contacts") !== "none"; return { k: "pf", ...(v("a") && { a: pref("about", "") }), ...(v("p") && { p: pref("photo", "") }), ...(v("n") && { n: myName() }) }; };
-const sendProfile = (id) => tx(id, profilePayload()).catch(() => {});
+const profilePayload = () => { const v = (k) => pref("v." + k, "contacts") !== "none"; return { k: "pf", a: v("a") ? pref("about", "") : "", p: v("p") ? pref("photo", "") : "", ...(v("n") && { n: myName() }) }; };
+// A failed send is retried when the connection is back (rekey list).
+const sendProfile = (id) => tx(id, profilePayload()).catch(() => { try { setPref("rekey", JSON.stringify([...new Set([...JSON.parse(pref("rekey", "[]")), id])])); } catch {} });
 const broadcastProfile = () => Object.entries(contacts()).filter(([, c]) => c.state === "ok" && !c.g && !c.b).forEach(([id]) => sendProfile(id));
 function gotProfile(f, p) {
   const c = contacts()[f], u = {};
@@ -576,7 +579,7 @@ function choose(title, opts, current, pick) {
   PG.choose = [[title, title], (b) => card(b, opts.map(([v, l]) => ({ l, v: current !== null && String(v) === String(current) ? "✓" : "", f: () => { openPg(chooseBack); pick(v); } })), true)];
   openPg("choose");
 }
-const visRow = (k, l) => ({ l, v: VIS()[pref("v." + k, "contacts")], f: () => choose(l, Object.entries(VIS()), pref("v." + k, "contacts"), (x) => { setPref("v." + k, x); refreshPg(); }) });
+const visRow = (k, l) => ({ l, v: VIS()[pref("v." + k, "contacts")], f: () => choose(l, Object.entries(VIS()), pref("v." + k, "contacts"), (x) => { setPref("v." + k, x); broadcastProfile(); refreshPg(); }) });
 const optSheet = (opts, key, title, dflt) => choose(title, opts, pref(key, dflt), (v) => { setPref(key, v); refreshPg(); applyTheme(); applyLang(); });
 const AL = () => [[0, t("Immediately", "Immediately")], [30, t("30 seconds", "30 seconds")], [60, t("1 minute", "1 minute")], [300, t("5 minutes", "5 minutes")]];
 const onOff = (k) => (pref(k, "0") === "1" ? t("On", "On") : t("Off", "Off"));
@@ -608,7 +611,7 @@ async function toggleBio() {
   } catch { toast(t("Biometric failed", "Biometric failed")); }
 }
 const PG = {
-  account: [["Account", "Account"], (b) => card(b, [{ i: "key", l: t("Your ID", "Your ID"), v: me.id.slice(0, 10) + "…", f: copyId }, { l: "Account type", v: accountType() === "permanent" ? "Permanent" : "Private" }, { l: "Back up now", v: "Last: " + lastBackup(), f: () => backupScreen(() => refreshPg()) }, ...(username() ? [{ l: "Username", v: username() }, { l: "Contact sync", v: syncState(), f: () => syncScreen(me, () => refreshPg()) }, { l: "Change password", f: () => passwordScreen(me, () => refreshPg()) }, { l: "Log out", f: logout }, { l: "Delete account", f: () => deleteScreen(me, () => refreshPg()) }] : [{ l: "Create username account", f: () => signupScreen(me, () => refreshPg()) }]), { l: t("Delete all data", "Delete all data"), f: () => confirm("All chats, contacts and keys will be erased. Sure?") && wipe() }])],
+  account: [["Account", "Account"], (b) => card(b, [{ i: "key", l: t("Your ID", "Your ID"), v: me.id.slice(0, 10) + "…", f: copyId }, { l: "Account type", v: accountType() === "permanent" ? "Permanent" : "Private" }, ...(username() ? [{ l: "Username", v: username() }, { l: "Contact sync", v: syncState(), f: () => syncScreen(me, () => refreshPg()) }, { l: "Change password", f: () => passwordScreen(me, () => refreshPg()) }, { l: "Log out", f: logout }, { l: "Delete account", f: () => deleteScreen(me, () => refreshPg()) }] : [{ l: "Create username account", f: () => signupScreen(me, () => refreshPg()) }])])],
   privacy: [["Privacy", "Privacy"], (b) => {
     card(b, [visRow("n", t("Who sees my name", "Who sees my name")), visRow("p", t("Who sees my photo", "Who sees my photo")), visRow("a", t("Who sees my About", "Who sees my About"))]);
     card(b, [
@@ -646,6 +649,8 @@ const PG = {
   storage: [["Storage and data", "Storage and data"], (b) => {
     const ids = Object.keys(contacts());
     card(b, [{ l: t("Chats", "Chats"), v: String(ids.length) }, { l: t("Messages", "Messages"), v: String(ids.reduce((n, id) => n + chat(id).length, 0)) }, { l: t("Clear all chats", "Clear all chats"), f: () => confirm(t("All messages will be deleted. Sure?", "All messages will be deleted. Sure?")) && (ids.forEach((id) => { chat(id).forEach((x) => x.mid && mdel("m:" + x.mid)); saveChat(id, []); }), refreshPg()) }]);
+    card(b, [{ l: t("Back up now", "Back up now"), v: "Last: " + lastBackup(), f: () => backupScreen(() => refreshPg()) }]);
+    card(b, [{ l: t("Delete all data", "Delete all data"), f: () => confirm("All chats, contacts and keys will be erased. Sure?") && wipe() }]);
   }],
   help: [["Help and feedback", "Help and feedback"], (b) => card(b, [{ i: "help", l: t("Version", "Version"), v: "v" + pkg.version }, { l: "BlinQ", v: t("Encrypted messaging", "Encrypted messaging") }])],
   edit: [["Profile", "Profile"], (b) => {
@@ -1473,7 +1478,7 @@ function pushToggle() {
     if (first === "restored" && accountType() === "permanent") setPref("rekey", JSON.stringify(Object.entries(contacts()).filter(([, c]) => c.state === "ok" && !c.g && !c.b).map(([id]) => id)));
   }
   me = await loadOrCreateIdentity(); await initSignal();
-  connect(me, onMsg, (s) => ($("st").textContent = /^Disconnected/.test(s) ? "Offline" : ""), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); rekey(); retryInbox(); });
+  connect(me, onMsg, (s) => ($("st").textContent = /^Disconnected/.test(s) ? "Offline" : ""), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); if (pref("pfv", "") !== "19") { setPref("pfv", "19"); broadcastProfile(); } rekey(); retryInbox(); });
   applyLang(); syncBar(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); if (!coldOpened) lock();
   const autoSync = () => syncNow(me).catch(() => {});
   autoSync(); setInterval(autoSync, 15000); addEventListener("online", autoSync); document.addEventListener("visibilitychange", autoSync);
