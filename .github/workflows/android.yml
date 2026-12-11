@@ -48,7 +48,7 @@ jobs:
 
       - name: Camera and notification permissions
         run: |
-          sed -i 's#<application#<uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application#' android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <application#' android/app/src/main/AndroidManifest.xml
 
       - name: Generate app icon and splash screen
         run: |
@@ -79,24 +79,68 @@ jobs:
           cat > android/app/src/main/java/app/blinq/messenger/MainActivity.java <<'JAVA'
           package app.blinq.messenger;
 
+          import android.app.Activity;
+          import android.content.Context;
           import android.graphics.Color;
+          import android.net.ConnectivityManager;
           import android.os.Bundle;
           import android.view.View;
           import android.view.WindowManager;
           import android.webkit.JavascriptInterface;
+          import androidx.activity.result.ActivityResultLauncher;
+          import androidx.activity.result.IntentSenderRequest;
+          import androidx.activity.result.contract.ActivityResultContracts;
           import androidx.core.graphics.Insets;
           import androidx.core.view.ViewCompat;
           import androidx.core.view.WindowCompat;
           import androidx.core.view.WindowInsetsCompat;
           import androidx.core.view.WindowInsetsControllerCompat;
           import com.getcapacitor.BridgeActivity;
+          import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+          import com.google.android.gms.auth.api.identity.AuthorizationResult;
+          import com.google.android.gms.auth.api.identity.Identity;
+          import com.google.android.gms.common.api.ApiException;
+          import com.google.android.gms.common.api.Scope;
+          import java.util.Collections;
+          import org.json.JSONObject;
 
           public class MainActivity extends BridgeActivity {
             private volatile String ins = "0,0";
+            private String gdPending = null;
+            private ActivityResultLauncher<IntentSenderRequest> gdLauncher;
+
+            // Answers the page: window.__gd(id, {ok, token, err, code})
+            private void gdSend(final String id, boolean ok, String token, String err, String code) {
+              try {
+                JSONObject o = new JSONObject();
+                o.put("ok", ok);
+                if (token != null) o.put("token", token);
+                if (err != null) o.put("err", err);
+                if (code != null) o.put("code", code);
+                final String js = "window.__gd&&window.__gd(" + JSONObject.quote(id) + "," + o.toString() + ")";
+                runOnUiThread(() -> getBridge().getWebView().evaluateJavascript(js, null));
+              } catch (Exception e) { }
+            }
 
             @Override
             public void onCreate(Bundle b) {
               super.onCreate(b);
+
+              gdLauncher = registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), res -> {
+                final String id = gdPending;
+                gdPending = null;
+                if (id == null) return;
+                if (res.getResultCode() != Activity.RESULT_OK || res.getData() == null) {
+                  gdSend(id, false, null, "Cancelled", "cancel");
+                  return;
+                }
+                try {
+                  AuthorizationResult r = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(res.getData());
+                  gdSend(id, true, r.getAccessToken(), null, null);
+                } catch (ApiException e) {
+                  gdSend(id, false, null, "Google error " + e.getStatusCode(), "api");
+                }
+              });
               getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.parseColor("#180248")));
               getBridge().getWebView().setBackgroundColor(Color.parseColor("#180248"));
 
@@ -140,6 +184,50 @@ jobs:
                   });
                 }
               }, "BlinqNative");
+
+              getBridge().getWebView().addJavascriptInterface(new Object() {
+                @JavascriptInterface
+                public void authorize(final String id, final boolean interactive) {
+                  runOnUiThread(() -> {
+                    try {
+                      AuthorizationRequest req = AuthorizationRequest.builder()
+                        .setRequestedScopes(Collections.singletonList(new Scope("https://www.googleapis.com/auth/drive.appdata")))
+                        .build();
+                      Identity.getAuthorizationClient(MainActivity.this).authorize(req)
+                        .addOnSuccessListener(r -> {
+                          if (r.hasResolution()) {
+                            if (!interactive) {
+                              gdSend(id, false, null, "Google needs your permission again", "consent");
+                              return;
+                            }
+                            try {
+                              gdPending = id;
+                              gdLauncher.launch(new IntentSenderRequest.Builder(r.getPendingIntent().getIntentSender()).build());
+                            } catch (Exception e) {
+                              gdPending = null;
+                              gdSend(id, false, null, "Could not open Google", "ui");
+                            }
+                          } else {
+                            gdSend(id, true, r.getAccessToken(), null, null);
+                          }
+                        })
+                        .addOnFailureListener(e -> gdSend(id, false, null, "Google: " + e.getMessage(), "fail"));
+                    } catch (Exception e) {
+                      gdSend(id, false, null, "Google: " + e.getMessage(), "fail");
+                    }
+                  });
+                }
+
+                @JavascriptInterface
+                public boolean unmetered() {
+                  try {
+                    ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                    return !cm.isActiveNetworkMetered();
+                  } catch (Exception e) {
+                    return true;
+                  }
+                }
+              }, "BlinqDrive");
             }
           }
           JAVA
@@ -246,6 +334,14 @@ jobs:
           XML
 
           sed -i 's#</application>#    <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_blinq" />\n    <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/blinq_purple" />\n  </application>#' android/app/src/main/AndroidManifest.xml
+
+      - name: Google Drive backup (authorization library)
+        run: |
+          cat >> android/app/build.gradle <<'GRADLE'
+          dependencies {
+            implementation 'com.google.android.gms:play-services-auth:21.6.0'
+          }
+          GRADLE
 
       - name: Sync Android
         run: npx cap sync android
