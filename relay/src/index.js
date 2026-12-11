@@ -65,6 +65,7 @@ export default {
       for (const [k, v] of Object.entries(CORS)) res.headers.set(k, v);
       return res;
     }
+    if (new URL(req.url).pathname === "/caps") return new Response(JSON.stringify({ eph: 1 }), { headers: { ...CORS, "content-type": "application/json" } }); // v0.21.0: this relay has the live-only lane
     const m = new URL(req.url).pathname.match(/^\/(ws|send|prekeys)\/([A-Za-z0-9_-]{43})$/);
     if (!m) return new Response("not found", { status: 404, headers: CORS });
     const h = new Headers(req.headers);
@@ -106,6 +107,11 @@ export class Mailbox extends DurableObject {
     if (route === "send" && req.method === "POST") {
       const d = await req.text();
       if (!d || d.length > MAX_MSG) return new Response("bad size", { status: 413 });
+      if (new URL(req.url).searchParams.get("e") === "1") { // live-only lane (Last seen): handed to a phone that is open right now, never stored, never pushed
+        if (d.length > 2048) return new Response("bad size", { status: 413 });
+        for (const ws of this.ctx.getWebSockets()) { const a = ws.deserializeAttachment(); if (a?.authed && !a.bg) ws.send(JSON.stringify({ t: "msg", id: 0, e: 1, d })); }
+        return new Response(null, { status: 202 });
+      }
       sql.exec("DELETE FROM msgs WHERE ts < ?", Date.now() - TTL_MS);
       if (sql.exec("SELECT COUNT(*) AS n FROM msgs").one().n >= MAX_QUEUE) return new Response("mailbox full", { status: 429 });
       const mid = sql.exec("INSERT INTO msgs (ts, d) VALUES (?, ?) RETURNING id", Date.now(), d).one().id;
