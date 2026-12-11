@@ -13,6 +13,20 @@ export async function seal(obj, password) {
   const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await keyFor(password, salt, "encrypt"), new TextEncoder().encode(JSON.stringify(obj)));
   return JSON.stringify({ blinq: 1, salt: b64(salt), iv: b64(iv), data: b64(new Uint8Array(data)) });
 }
+// Drive backups: the key made from the password is saved on the phone, so no password is asked each time.
+// The file has the same format as above (same salt kept), so the password alone opens it with unseal().
+export async function makeSavedKey(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password.normalize("NFKC")), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: ROUNDS, hash: "SHA-256" }, base, 256);
+  return JSON.stringify({ s: b64(salt), k: b64(new Uint8Array(bits)) });
+}
+export async function sealSaved(obj, saved) {
+  const { s, k } = JSON.parse(saved), iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await crypto.subtle.importKey("raw", unb64(k), "AES-GCM", false, ["encrypt"]);
+  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+  return JSON.stringify({ blinq: 1, salt: s, iv: b64(iv), data: b64(new Uint8Array(data)) });
+}
 export async function unseal(text, password) {
   let f; try { f = JSON.parse(text); if (f.blinq !== 1) throw 0; } catch { throw new Error("This is not a BlinQ backup file"); }
   try {
@@ -28,7 +42,8 @@ const json = (k, d) => JSON.parse(localStorage.getItem(k) || d);
 
 // "permanent" carries the identity. "private" carries only contact names and (optionally) chats.
 // Session state is never included: reusing old ratchet state is unsafe, new sessions are built after restore.
-export async function collect(type, withChats) {
+// withMedia (photos, voice, documents) defaults to the same as withChats.
+export async function collect(type, withChats, withMedia = withChats) {
   const store = {}, media = {};
   const take = (k) => { const v = localStorage.getItem(k); if (v !== null) store[k] = v; };
   const contacts = json("blinq.d.c", "{}");
@@ -39,7 +54,7 @@ export async function collect(type, withChats) {
   }
   if (withChats) {
     keys().filter((k) => k.startsWith("blinq.d.m.")).forEach(take);
-    for (const k of await mkeys("m:")) media[k] = await mget(k);
+    if (withMedia) for (const k of await mkeys("m:")) media[k] = await mget(k);
   }
   return { type, at: Date.now(), contacts, store, media };
 }

@@ -6,6 +6,7 @@ import { seal, unseal, collect, apply } from "./backup.js";
 import { pref, setPref, setMyName } from "./data.js";
 import { register, login, recover, changePassword, deleteAccount, newRecoveryKey, unlockSync } from "./cloud.js";
 import { syncNow, forgetSync, syncOn, syncInfo } from "./sync.js";
+import * as gd from "./gdrive.js";
 
 const $ = (i) => document.getElementById(i);
 let onBack = null;
@@ -49,14 +50,37 @@ export function backupScreen(done, type = accountType()) {
   };
 }
 
+export function driveEnableScreen(done, type = accountType()) {
+  const perm = type === "permanent";
+  screen(`<h2>Google Drive backup</h2>
+<p>Your data is encrypted on this phone with the password below, then saved in a hidden BlinQ folder of your own Google Drive. Google cannot read it. You need this password to restore.</p>
+<p>${perm ? "This backup also holds your ID, so use a strong password." : "This is a Private account: only contact names and chats are saved, not your ID. Google will be able to see that you use BlinQ."}</p>
+<input id="p1" type="password" placeholder="Backup password (8+ characters)" autocomplete="new-password">
+<input id="p2" type="password" placeholder="Type the password again" autocomplete="new-password">
+<small>If you forget this password, nobody can open the backup.</small>
+<button id="go">Continue</button><button id="obx" class="alt">Cancel</button><small id="oberr"></small>`, () => { close(); done?.(false); });
+  $("go").onclick = act(async () => {
+    const p = $("p1").value;
+    if (p.length < 8) throw new Error("Use at least 8 characters");
+    if (p !== $("p2").value) throw new Error("The passwords do not match");
+    $("oberr").textContent = "Choose your Google account and allow access…";
+    await gd.enable(p, type);
+    close(); done?.(true);
+  });
+}
+
 const PRIVATE_RESTORE = "A Private backup does not bring back your old ID. You get a new ID, and your contacts must scan your QR code again.";
 
 function restoreScreen(back, done) {
-  screen(`<h2>Restore from backup</h2><input id="bf" type="file"><input id="p1" type="password" placeholder="Backup password">
+  screen(`<h2>Restore from backup</h2><input id="bf" type="file">${gd.available() ? '<button id="gdr" class="alt">Get backup from Google Drive</button>' : ""}<input id="p1" type="password" placeholder="Backup password">
 <small>${PRIVATE_RESTORE} Use a Permanent ID on one phone only.</small>
 <button id="go">Restore</button><button id="obx" class="alt">Back</button><small id="oberr"></small>`, back);
   // Read at once: Android can withdraw access to a picked file a little later.
   let text = null;
+  if ($("gdr")) $("gdr").onclick = async () => {
+    $("oberr").textContent = "Connecting to Google…";
+    try { const raw = await gd.fetchBackup(); text = Promise.resolve(raw); $("oberr").textContent = "Backup found in Google Drive. Type its password and tap Restore."; } catch (e) { fail(e); }
+  };
   $("bf").onchange = () => {
     const f = $("bf").files[0]; $("oberr").textContent = "";
     text = f ? f.text() : null;

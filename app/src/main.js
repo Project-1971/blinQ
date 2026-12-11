@@ -19,7 +19,8 @@ import { BiometricAuth } from "@aparajita/capacitor-biometric-auth";
 import { loadOrCreateIdentity } from "./identity.js";
 import { connect, RELAY } from "./relay.js";
 import { initSignal, myBundle, myIk, startSession, encrypt, decrypt, safety, resetPeer, peerIk, hasSession } from "./signal.js";
-import { onboarding, backupScreen, accountType, lastBackup, accountBack, username, signupScreen, passwordScreen, deleteScreen, syncScreen } from "./account.js";
+import * as gd from "./gdrive.js";
+import { onboarding, driveEnableScreen, backupScreen, accountType, lastBackup, accountBack, username, signupScreen, passwordScreen, deleteScreen, syncScreen } from "./account.js";
 import { syncNow, syncState, syncOn } from "./sync.js";
 import { contacts, saveContact, chat, saveChat, addMsg, patchMsg, myName, setMyName, pref, setPref } from "./data.js";
 
@@ -649,8 +650,31 @@ const PG = {
   storage: [["Storage and data", "Storage and data"], (b) => {
     const ids = Object.keys(contacts());
     card(b, [{ l: t("Chats", "Chats"), v: String(ids.length) }, { l: t("Messages", "Messages"), v: String(ids.reduce((n, id) => n + chat(id).length, 0)) }, { l: t("Clear all chats", "Clear all chats"), f: () => confirm(t("All messages will be deleted. Sure?", "All messages will be deleted. Sure?")) && (ids.forEach((id) => { chat(id).forEach((x) => x.mid && mdel("m:" + x.mid)); saveChat(id, []); }), refreshPg()) }]);
-    card(b, [{ l: t("Back up now", "Back up now"), v: "Last: " + lastBackup(), f: () => backupScreen(() => refreshPg()) }]);
+    card(b, [{ l: t("Back up to a file", "Back up to a file"), v: "Last: " + lastBackup(), f: () => backupScreen(() => refreshPg()) }, ...(gd.available() ? [{ l: "Google Drive backup", v: gd.enabled() ? "On" : "Off", f: () => openPg("gdrive") }] : [])]);
     card(b, [{ l: t("Delete all data", "Delete all data"), f: () => confirm("All chats, contacts and keys will be erased. Sure?") && wipe() }]);
+  }],
+  gdrive: [["Google Drive backup", "Google Drive backup"], (b) => {
+    const type = accountType();
+    if (!gd.enabled()) {
+      card(b, [{ l: "Turn on", f: () => driveEnableScreen(() => refreshPg(), type) }, { l: "Encrypted with your password, then saved in a hidden folder of your own Google Drive" }]);
+      return;
+    }
+    const files = pref("gdfiles", "0") === "1", at = +pref("gdat", "0"), err = pref("gderr", "");
+    const runNow = async () => {
+      toast("Backing up…");
+      try { await gd.backupNow(type); toast("Backup saved to Google Drive"); } catch (e) { toast(String(e.message || e).slice(0, 80)); }
+      if (curPg === "gdrive") refreshPg();
+    };
+    card(b, [
+      { l: "Frequency", v: pref("gdfreq", "1") === "7" ? "Weekly" : "Daily", f: () => optSheet([["1", "Daily"], ["7", "Weekly"]], "gdfreq", "Frequency", "1") },
+      { l: "What to back up", v: files ? "Chats and files" : "Chats only", f: () => optSheet([["0", "Chats only"], ["1", "Chats and files"]], "gdfiles", "What to back up", "0") },
+      ...(files ? [{ l: "Files only on Wi-Fi", v: pref("gdwifi", "1") === "1" ? "On" : "Off", f: () => { setPref("gdwifi", pref("gdwifi", "1") === "1" ? "0" : "1"); refreshPg(); } }, { l: "Files are photos, voice messages and documents. They can make the backup large" }] : [{ l: "Chats means messages and contacts" }]),
+    ]);
+    card(b, [{ l: "Last backup", v: at ? new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Never" }, ...(err ? [{ l: "Problem", v: err }] : []), { l: "Back up now", f: runNow }, { l: "A backup runs when you open BlinQ and one is due" }]);
+    card(b, [
+      { l: "Delete backup from Drive", f: async () => { if (!confirm("Delete the backup that is saved in your Google Drive?")) return; try { await gd.removeRemote(); toast("Deleted from Google Drive"); } catch (e) { toast(String(e.message || e).slice(0, 80)); } if (curPg === "gdrive") refreshPg(); } },
+      { l: "Turn off", f: () => { if (confirm("Turn off Google Drive backup? The backup already in your Drive stays there.")) { gd.disable(); refreshPg(); } } },
+    ]);
   }],
   help: [["Help and feedback", "Help and feedback"], (b) => card(b, [{ i: "help", l: t("Version", "Version"), v: "v" + pkg.version }, { l: "BlinQ", v: t("Encrypted messaging", "Encrypted messaging") }])],
   edit: [["Profile", "Profile"], (b) => {
@@ -809,7 +833,7 @@ function goBack() {
   if (!$("sheet").hidden) { $("sheet").hidden = true; return true; }
   if (stream) { stopCam(); return true; }
   if (curView === "chat" && !$("csq").hidden) { $("csb").click(); return true; }
-  if (curView === "pg") { if (curPg === "choose") openPg(chooseBack); else if (curPg === "field") openPg("edit"); else if (curPg === "blocked") openPg("privacy"); else if (["starred", "media", "wp"].includes(curPg)) openInfo(cur); else show("you"); return true; }
+  if (curView === "pg") { if (curPg === "choose") openPg(chooseBack); else if (curPg === "field") openPg("edit"); else if (curPg === "blocked") openPg("privacy"); else if (curPg === "gdrive") openPg("storage"); else if (["starred", "media", "wp"].includes(curPg)) openInfo(cur); else show("you"); return true; }
   if (curView === "add") { stopCam(); show(lastMain); return true; }
   if (curView === "chat") { cur = null; show("list"); return true; }
   if (curView !== "list") { show("list"); return true; }
@@ -1481,6 +1505,8 @@ function pushToggle() {
   connect(me, onMsg, (s) => ($("st").textContent = /^Disconnected/.test(s) ? "Offline" : ""), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); if (pref("pfv", "") !== "19") { setPref("pfv", "19"); broadcastProfile(); } rekey(); retryInbox(); });
   applyLang(); syncBar(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); if (!coldOpened) lock();
   const autoSync = () => syncNow(me).catch(() => {});
+  const driveTick = () => { try { if (gd.available() && !document.hidden && !vault.locked() && $("lock").hidden && gd.due()) gd.backupNow(accountType(), { auto: true }).catch(() => {}); } catch {} };
+  setTimeout(driveTick, 20000); setInterval(driveTick, 60000); document.addEventListener("visibilitychange", driveTick);
   autoSync(); setInterval(autoSync, 15000); addEventListener("online", autoSync); document.addEventListener("visibilitychange", autoSync);
   if (first === "new-permanent") signupScreen(me, (ok) => toast(ok ? "Permanent account ready" : "Not permanent yet. You → Account"));
 })();
