@@ -1,5 +1,14 @@
 # পরিবর্তনের তালিকা
 
+## v0.20.0 — Google Drive ব্যাকআপ (Android)
+- Storage and data → Google Drive backup: চালু করলে পাসওয়ার্ড দিয়ে এনক্রিপ্ট করা ব্যাকআপ নিজের Google Drive-এর লুকানো BlinQ ফোল্ডারে যায়। Google ভিতরের কিছু পড়তে পারে না
+- কী ব্যাকআপ হবে বাছা যায়: শুধু Chats (মেসেজ ও কন্টাক্ট), অথবা Chats ও Files (ছবি, ভয়েস, ডকুমেন্ট)। Files চালু থাকলে "Files only on Wi-Fi" সুইচ (ডিফল্ট চালু)
+- Daily বা Weekly। অ্যাপ খুলে থাকলে সময় হলে নিজে চলে (ডেটা এনক্রিপশনের তালা বা অ্যাপ লক খোলা না থাকলে চলে না)। ব্যর্থ হলে ৩০ মিনিট পরে আবার চেষ্টা
+- Back up now, Last backup, সমস্যার বার্তা, Delete backup from Drive, Turn off
+- নতুন ফোনে Restore from backup → Get backup from Google Drive, তারপর পাসওয়ার্ড
+- ফাইলের ফরম্যাট আগের মতোই, তাই পাসওয়ার্ডেই খোলে। পাসওয়ার্ড থেকে তৈরি কী ফোনে থাকে (Encrypt data on this phone চালু থাকলে সেটাও সুরক্ষিত)
+- ফাইলে ব্যাকআপের বোতামের নাম এখন "Back up to a file"
+
 ## v0.19.0 — গোপনীয়তা ঠিক, মেনু ও সোয়াইপ
 - Back up now ও Delete all data এখন Storage and data পেজে (Account পেজে নয়)
 - চ্যাটের ভিতরের তিন ডট মেনু বোতামের ঠিক নিচে ড্রপডাউন হিসেবে খোলে
