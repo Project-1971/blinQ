@@ -20,6 +20,7 @@ import { loadOrCreateIdentity } from "./identity.js";
 import { connect, RELAY } from "./relay.js";
 import { initSignal, myBundle, myIk, startSession, encrypt, decrypt, safety, resetPeer, peerIk, hasSession } from "./signal.js";
 import * as gd from "./gdrive.js";
+import * as pres from "./presence.js";
 import { onboarding, driveEnableScreen, backupScreen, accountType, lastBackup, accountBack, username, signupScreen, passwordScreen, deleteScreen, syncScreen } from "./account.js";
 import { syncNow, syncState, syncOn } from "./sync.js";
 import { contacts, saveContact, chat, saveChat, addMsg, patchMsg, myName, setMyName, pref, setPref } from "./data.js";
@@ -48,18 +49,24 @@ let replyTo = null, showArch = false, showLocked = false;
 const GONE = "🚫 This message was deleted";
 const uid = () => crypto.randomUUID().slice(0, 8);
 const chatExtra = [];
-const sheet = (items) => {
-  const s = $("sheet");
-  s.innerHTML = items.map(([l], i) => `<button data-i="${i}" class="${[...l].length < 3 ? "em" : ""}">${esc(tr(l))}</button>`).join("") + '<button data-i="x" class="cx">Cancel</button>';
-  s.hidden = false;
-  s.onclick = (e) => { const i = e.target.dataset?.i; if (i === undefined) return; s.hidden = true; if (i !== "x") items[i][1](); };
-};
-// Dropdown menu directly under a button (used for the Chats three-dot menu only).
+// v0.21.0: every old bottom sheet is now a pop-up next to what was tapped (or next to `anchor`).
+let tapEl = null;
+document.addEventListener("pointerdown", (e) => { tapEl = e.target instanceof Element ? e.target : null; }, true);
+function anchorOf() {
+  let el = tapEl?.closest?.("button, .r, .b, .row, .tile") || tapEl;
+  if (el?.closest?.("#dd, #mm, #sheet") || !el?.isConnected || !el.getBoundingClientRect().width) el = curView === "chat" && $("menu").getBoundingClientRect().width ? $("menu") : null;
+  return el || { getBoundingClientRect: () => ({ left: innerWidth / 2, right: innerWidth / 2, top: innerHeight / 3, bottom: innerHeight / 3, width: 0 }) };
+}
+const SHEET_ICON = [[/^Delete|^Remove/, "trash"], [/^Choose photo/, "image"], [/^(Un)?[Ss]tar/, "star"], [/^Forward/, "fwd"], [/Archive/, "archive"], [/^Mark as read/, "check2"]];
+const sheet = (items, anchor) => dropdown(anchor || anchorOf(), items.map(([l, f]) => { const n = String(l).replace(/^[^\p{L}\p{N}]+\s*/u, "") || l; return [n, f, (SHEET_ICON.find(([re]) => re.test(n)) || [])[1]]; }));
+// v0.21.0: pop-up menu next to the thing that was tapped. Items: [label, action, icon?, tick?]. Opens upward when there is more room above.
 function dropdown(anchor, items, right) {
-  const d = $("dd"), r = anchor.getBoundingClientRect(), pos = right ? `right:${Math.max(8, innerWidth - r.right)}px` : `left:${Math.max(8, r.left)}px`;
-  d.innerHTML = `<div class="ddm" style="${pos};top:${r.bottom + 6}px;max-height:${Math.max(160, innerHeight - r.bottom - 20)}px;overflow-y:auto">${items.map(([l], i) => `<button data-i="${i}">${esc(tr(l))}</button>`).join("")}</div>`;
-  d.hidden = false;
-  d.onclick = (e) => { const i = e.target.dataset?.i; d.hidden = true; if (i !== undefined) items[i][1](); };
+  const d = $("dd"), r = anchor.getBoundingClientRect(), side = right ?? r.left + r.width / 2 > innerWidth / 2;
+  d.innerHTML = `<div class="ddm">${items.map(([l, , i, on], k) => `<button data-i="${k}">${i ? ic(i, 20) : ""}<span>${esc(tr(l))}</span>${on ? ic("check", 18) : ""}</button>`).join("")}</div>`;
+  const m = d.firstElementChild; d.hidden = false;
+  const room = (up) => (up ? r.top : innerHeight - r.bottom) - 14, up = m.offsetHeight > room(false) && room(true) > room(false);
+  m.style.cssText = (side ? `right:${Math.max(8, innerWidth - r.right)}px` : `left:${Math.max(8, r.left)}px`) + ";" + (up ? `bottom:${innerHeight - r.top + 6}px` : `top:${r.bottom + 6}px`) + `;max-height:${Math.max(160, room(up))}px;overflow-y:auto`;
+  d.onclick = (e) => { const b = e.target.closest("button"); d.hidden = true; if (b) items[b.dataset.i][1](); };
 }
 // Known contact without a session (after a restore): build a new one, only if the key is unchanged.
 async function renewSession(id) {
@@ -79,7 +86,7 @@ const tx1 = (id, obj) => run(async () => {
 let divAt = 0, divN = 0, fresh = true, selMode = false;
 const selSet = new Set();
 const linkify = (s) => esc(s).replace(/https?:\/\/[^\s<]+/g, (u) => `<a class="lk" data-u="${u}">${u}</a>`);
-const fmtSize = (n) => (n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB");
+const fmtSize = (n) => (n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : n < 1073741824 ? (n / 1048576).toFixed(1) + " MB" : (n / 1073741824).toFixed(1) + " GB");
 function bubbleBody(m) {
   if (m.d) return `<span class="tx">${esc(m.o ? "You deleted this message" : "This message was deleted")}</span>`;
   if (m.mt === "img") return `<div class="pic" data-mid="${esc(m.mid)}" style="aspect-ratio:${m.w || 4}/${m.h || 3}"></div>${m.cap ? `<span class="tx">${linkify(m.cap)}</span>` : ""}`;
@@ -112,7 +119,7 @@ function openChat(id) {
   cur = id; replyTo = null; if (editing) { editing = null; $("inp").value = ""; } $("rb").hidden = true; $("csq").value = ""; $("csq").hidden = true;
   const c = contacts()[id];
   divAt = c.ur ? c.uf : 0; divN = c.ur || 0; if (c.ur) saveContact(id, { ur: 0, uf: 0 }); fresh = true; selMode = false; selSet.clear(); $("sb").hidden = true; document.querySelector("#chat footer").hidden = false; $("inp").value = c.dr || ""; syncBar();
-  $("cname").textContent = c.name; $("chav").innerHTML = avatar(c, c.name); $("cabout").textContent = c.g ? groupSub(c) : isRecipient(c) ? "Channel · " + nameOf(c.own) : c.ch ? c.mem.filter((x) => x.st === "ok").length + " joined of " + c.mem.length : c.b ? c.mem.length + " recipients" : c.about || ""; $("req").hidden = c.state !== "pending" || !!c.relink; $("relink").hidden = !c.relink; $("warn").hidden = !c.warn; applyWp(c);
+  $("cname").textContent = c.name; $("chav").innerHTML = avatar(c, c.name); $("cabout").textContent = c.g ? groupSub(c) : isRecipient(c) ? "Channel · " + nameOf(c.own) : c.ch ? c.mem.filter((x) => x.st === "ok").length + " joined of " + c.mem.length : c.b ? c.mem.length + " recipients" : c.about || ""; $("req").hidden = c.state !== "pending" || !!c.relink; $("relink").hidden = !c.relink; $("warn").hidden = !c.warn; applyWp(c); setStatus(); pres.watch(c.g || c.b || isRecipient(c) ? null : id);
   const ro = isRecipient(c); document.querySelector("#chat footer").hidden = ro; $("rono").hidden = !ro || c.st === "inv"; $("chinv").hidden = !(ro && c.st === "inv" && !c.left);
   renderMsgs(); show("chat"); markRead();
 }
@@ -149,13 +156,13 @@ async function exportChat(id) {
 function chatMenu() {
   const id = cur, c = contacts()[id], set = (p) => { saveContact(id, p); openChat(id); };
   dropdown($("menu"), [
-    [c.pin ? "📌 Unpin" : "📌 Pin", () => set({ pin: !c.pin })],
-    [c.arch ? "Unarchive" : "🗄 Archive", () => { saveContact(id, { arch: !c.arch }); show("list"); }],
-    [c.mute ? "🔔 Unmute" : "🔇 Mute", () => muteMenu(id, c)],
-    ["🎨 Chat theme", () => wpMenu(id)],
-    [c.lock ? "🔓 Unlock chat" : "🔒 Lock chat", () => { if (!c.lock && !pinSet()) return toast(t("Set a PIN first (You → Privacy)", "Set a PIN first (You → Privacy)")); saveContact(id, { lock: c.lock ? 0 : 1 }); if (!c.lock) { cur = null; show("list"); toast(t("Chat locked. Open it from the menu → Locked chats", "Chat locked. Open it from the menu → Locked chats")); } else openChat(id); }],
-    ["📤 Export chat", () => exportChat(id)],
-    ...(c.g || c.b ? (c.g && c.adm?.includes(me.id) && !c.left ? [["⏳ Disappearing messages" + (c.dis ? ": " + DIS[c.dis] : ""), () => sheet([["Off", 0], ["1 hour", 3600], ["1 day", 86400], ["7 days", 604800]].map(([l, s]) => [l, () => setDis(id, s, true)]))]] : []) : chatExtra.map((f) => f(id, c))),
+    [c.pin ? "Unpin" : "Pin", () => set({ pin: !c.pin }), "pin"],
+    [c.arch ? "Unarchive" : "Archive", () => { saveContact(id, { arch: !c.arch }); show("list"); }, "archive"],
+    [c.mute ? "Unmute" : "Mute", () => muteMenu(id, c), c.mute ? "bell" : "mute"],
+    ["Chat theme", () => wpMenu(id), "palette"],
+    [c.lock ? "Unlock chat" : "Lock chat", () => { if (!c.lock && !pinSet()) return toast(t("Set a PIN first (You → Privacy)", "Set a PIN first (You → Privacy)")); saveContact(id, { lock: c.lock ? 0 : 1 }); if (!c.lock) { cur = null; show("list"); toast(t("Chat locked. Open it from the menu → Locked chats", "Chat locked. Open it from the menu → Locked chats")); } else openChat(id); }, c.lock ? "unlock" : "lock"],
+    ["Export chat", () => exportChat(id), "share"],
+    ...(c.g || c.b ? (c.g && c.adm?.includes(me.id) && !c.left ? [["Disappearing messages" + (c.dis ? ": " + DIS[c.dis] : ""), () => sheet([["Off", 0], ["1 hour", 3600], ["1 day", 86400], ["7 days", 604800]].map(([l, s]) => [l, () => setDis(id, s, true)]), $("menu")), "timer"]] : []) : chatExtra.map((f) => f(id, c))),
   ], true);
 }
 
@@ -420,6 +427,7 @@ const IC = {
   chev: '<path d="M9 6l6 6-6 6"/>',
   key: '<circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v3"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.6-1.6"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.5-2-.6-1.2.2-2.5 1.6-2.5H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="8" cy="10" r="1"/><circle cx="12" cy="7.5" r="1"/><circle cx="16" cy="10" r="1"/>',
   bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/>',
   mute: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4M4 4l16 16"/>',
@@ -526,23 +534,35 @@ $("lsd").onclick = () => {
   ids.forEach((id) => { chat(id).forEach((x) => x.mid && mdel("m:" + x.mid)); saveChat(id, []); });
   clearSel(); renderList();
 };
-$("lsa").onclick = () => sheet([[showArch ? "Unarchive" : "🗄 Archive", () => { const on = !showArch; selIds().forEach((id) => saveContact(id, { arch: on })); clearSel(); renderList(); }], ["Mark as read", () => { selIds().forEach((id) => saveContact(id, { ur: 0, uf: 0 })); clearSel(); renderList(); }]]);
+$("lsa").onclick = () => sheet([[showArch ? "Unarchive" : "Archive", () => { const on = !showArch; selIds().forEach((id) => saveContact(id, { arch: on })); clearSel(); renderList(); }], ["Mark as read", () => { selIds().forEach((id) => saveContact(id, { ur: 0, uf: 0 })); clearSel(); renderList(); }]]);
 $("lsp").innerHTML = ic("pin"); $("lsm").innerHTML = ic("mute"); $("lsf").innerHTML = ic("star"); $("lsd").innerHTML = ic("trash"); $("lsa").innerHTML = ic("dots2");
 
 // প্রোফাইল শেয়ার
-const profilePayload = () => { const v = (k) => pref("v." + k, "contacts") !== "none"; return { k: "pf", a: v("a") ? pref("about", "") : "", p: v("p") ? pref("photo", "") : "", ...(v("n") && { n: myName() }) }; };
+const profilePayload = () => { const v = (k) => pref("v." + k, "contacts") !== "none"; return { k: "pf", pe: 1, a: v("a") ? pref("about", "") : "", p: v("p") ? pref("photo", "") : "", ...(v("n") && { n: myName() }) }; };
 // A failed send is retried when the connection is back (rekey list).
 const sendProfile = (id) => tx(id, profilePayload()).catch(() => { try { setPref("rekey", JSON.stringify([...new Set([...JSON.parse(pref("rekey", "[]")), id])])); } catch {} });
+function dayWord(ts) {
+  const d = new Date(ts), n = new Date(), tm = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), diff = Math.round((day(n) - day(d)) / 864e5);
+  return diff <= 0 ? "Today, " + tm : diff === 1 ? "Yesterday, " + tm : d.toLocaleDateString([], { day: "numeric", month: "short" }) + ", " + tm;
+}
+// Under the name in a chat: "online", "last seen …", or the About text.
+function setStatus() {
+  if (curView !== "chat" || !cur) return;
+  const c = contacts()[cur]; if (!c || c.g || c.b || isRecipient(c)) return;
+  const s = pres.status(cur);
+  $("cabout").textContent = s.text || c.about || ""; $("cabout").dataset.on = s.on ? "1" : "";
+}
 const broadcastProfile = () => Object.entries(contacts()).filter(([, c]) => c.state === "ok" && !c.g && !c.b).forEach(([id]) => sendProfile(id));
 function gotProfile(f, p) {
   const c = contacts()[f], u = {};
   if (!c) { u.name = (p.n && String(p.n).slice(0, 30)) || "BlinQ " + f.slice(0, 5); u.state = "pending"; }
+  if (p.pe) u.pe = 1; // this contact's app understands Last seen
   if (typeof p.a === "string") u.about = p.a.slice(0, 60);
   if (typeof p.p === "string") u.photo = p.p.length <= 40000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p.p) ? p.p : "";
   if (p.n) { u.pname = String(p.n).slice(0, 30); if (c && !c.renamed) u.name = u.pname; }
   saveContact(f, u);
 }
-chatExtra.push((id, c) => [t("✏️ Rename", "✏️ Rename"), () => { const n = prompt(t("New name", "New name"), c.name); if (n && n.trim()) { saveContact(id, { name: n.trim().slice(0, 30), renamed: true }); openChat(id); } }]);
+chatExtra.push((id, c) => [t("Rename", "Rename"), () => { const n = prompt(t("New name", "New name"), c.name); if (n && n.trim()) { saveContact(id, { name: n.trim().slice(0, 30), renamed: true }); openChat(id); } }, "pencil"]);
 
 // You ট্যাব ও পেজ
 let curPg = null, photoTmp = "";
@@ -614,7 +634,7 @@ async function toggleBio() {
 const PG = {
   account: [["Account", "Account"], (b) => card(b, [{ i: "key", l: t("Your ID", "Your ID"), v: me.id.slice(0, 10) + "…", f: copyId }, { l: "Account type", v: accountType() === "permanent" ? "Permanent" : "Private" }, ...(username() ? [{ l: "Username", v: username() }, { l: "Contact sync", v: syncState(), f: () => syncScreen(me, () => refreshPg()) }, { l: "Change password", f: () => passwordScreen(me, () => refreshPg()) }, { l: "Log out", f: logout }, { l: "Delete account", f: () => deleteScreen(me, () => refreshPg()) }] : [{ l: "Create username account", f: () => signupScreen(me, () => refreshPg()) }])])],
   privacy: [["Privacy", "Privacy"], (b) => {
-    card(b, [visRow("n", t("Who sees my name", "Who sees my name")), visRow("p", t("Who sees my photo", "Who sees my photo")), visRow("a", t("Who sees my About", "Who sees my About"))]);
+    card(b, [visRow("n", t("Who sees my name", "Who sees my name")), visRow("p", t("Who sees my photo", "Who sees my photo")), visRow("a", t("Who sees my About", "Who sees my About")), visRow("l", t("Who sees my last seen", "Who sees my last seen")), { l: "If you choose Nobody, you will not see other people's last seen either" }]);
     card(b, [
       { i: "lock", l: t("App lock (PIN)", "App lock (PIN)"), v: pinSet() ? t("On", "On") : t("Off", "Off"), f: () => choose(t("App lock (PIN)", "App lock (PIN)"), [["set", t("Set / change PIN", "Set / change PIN")], ...(pinSet() ? [["off", t("Turn off PIN", "Turn off PIN")]] : [])], null, (v) => (v === "set" ? changePin() : offPin())) },
       { l: t("Biometric", "Biometric"), v: onOff("bio"), f: toggleBio },
@@ -654,27 +674,40 @@ const PG = {
     card(b, [{ l: t("Delete all data", "Delete all data"), f: () => confirm("All chats, contacts and keys will be erased. Sure?") && wipe() }]);
   }],
   gdrive: [["Google Drive backup", "Google Drive backup"], (b) => {
-    const type = accountType();
-    if (!gd.enabled()) {
-      card(b, [{ l: "Turn on", f: () => driveEnableScreen(() => refreshPg(), type) }, { l: "Encrypted with your password, then saved in a hidden folder of your own Google Drive" }]);
-      return;
-    }
-    const files = pref("gdfiles", "0") === "1", at = +pref("gdat", "0"), err = pref("gderr", "");
-    const runNow = async () => {
-      toast("Backing up…");
+    const type = accountType(), on = gd.enabled(), files = pref("gdfiles", "0") === "1", at = +pref("gdat", "0"), err = pref("gderr", ""), days = +pref("gdfreq", "1"), size = +pref("gdsize", "0");
+    const st = !on ? "off" : err ? "bad" : !at || Date.now() - at > 3 * days * 864e5 ? "warn" : "ok";
+    const T = { off: ["Back up to Google Drive", "Keep your chats safe. They are encrypted with your password before they leave this phone."], ok: ["Automatic backups are on", `Your chats${files ? " and files" : ""} are backed up to your Google Drive ${days === 7 ? "every week" : "every day"}.`], bad: ["Backup needs attention", err], warn: [at ? "Backup is overdue" : "Waiting for the first backup", at ? "Open BlinQ with a connection, or tap Back up now." : "Tap Back up now to start."] }[st];
+    const badge = { ok: '<path d="M5 12.5l4.2 4.2L19 7"/>', warn: '<path d="M12 6v8M12 18v.4"/>', bad: '<path d="M12 6v8M12 18v.4"/>', off: '<path d="M7 12h10"/>' }[st];
+    b.insertAdjacentHTML("beforeend", `<div class="gdh"><div class="gdc"><svg class="cloud" viewBox="0 0 112 80"><defs><linearGradient id="gdg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#d4ccff"/></linearGradient></defs><path d="M30 70H84a18 18 0 0 0 2-35.9A26 26 0 0 0 36 31 19.5 19.5 0 0 0 30 70z" fill="url(#gdg)"/></svg><span class="gdb ${st}"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${badge}</svg></span></div><h2>${esc(T[0])}</h2><p>${esc(T[1])}</p>${on && at ? `<div class="gdp">${ic("clock", 15)}<span>Last backup: ${esc(dayWord(at))}${size ? " · " + fmtSize(size) : ""}</span></div>` : ""}<button class="gdbtn" id="gdgo">${on ? "Back up now" : "Turn on"}</button></div>`);
+    const go = b.querySelector("#gdgo");
+    go.onclick = async () => {
+      if (!on) return driveEnableScreen(() => refreshPg(), type);
+      go.classList.add("busy"); go.innerHTML = '<span class="sp"></span>Backing up…';
       try { await gd.backupNow(type); toast("Backup saved to Google Drive"); } catch (e) { toast(String(e.message || e).slice(0, 80)); }
       if (curPg === "gdrive") refreshPg();
     };
+    if (!on) { b.insertAdjacentHTML("beforeend", '<small class="gdn">Saved in a hidden folder of your own Google Drive. Google cannot read it, and you need the password to restore.</small>'); return; }
+    card(b, [{ i: "storage", l: "Backup settings", v: `${days === 7 ? "Weekly" : "Daily"} · ${files ? "Chats and files" : "Chats only"}`, f: () => openPg("gdset") }]);
+    b.insertAdjacentHTML("beforeend", `<div class="card"><div class="r"><span class="l">Backup size</span><span class="v">${size ? fmtSize(size) : "–"}</span></div><div class="r" id="gdq" hidden><span class="l">Google account storage</span><span class="v"></span></div><div class="gdbar" id="gdqb" hidden><i></i></div></div>`);
+    gd.quota().then((q) => {
+      const r = curPg === "gdrive" && b.querySelector("#gdq"); if (!r) return;
+      r.hidden = false; r.querySelector(".v").textContent = q.limit ? `${fmtSize(q.usage)} of ${fmtSize(q.limit)}` : fmtSize(q.usage);
+      if (q.limit) { const bar = b.querySelector("#gdqb"); bar.hidden = false; bar.firstElementChild.style.width = Math.min(100, (q.usage / q.limit) * 100) + "%"; }
+    }).catch(() => {});
+    card(b, [
+      { i: "trash", l: "Delete backup from Drive", f: async () => { if (!confirm("Delete the backup that is saved in your Google Drive?")) return; try { await gd.removeRemote(); toast("Deleted from Google Drive"); } catch (e) { toast(String(e.message || e).slice(0, 80)); } if (curPg === "gdrive") refreshPg(); } },
+      { i: "mute", l: "Turn off", f: () => { if (confirm("Turn off Google Drive backup? The backup already in your Drive stays there.")) { gd.disable(); refreshPg(); } } },
+    ]);
+    b.insertAdjacentHTML("beforeend", '<small class="gdn">Encrypted with your backup password. Google cannot read it. You need the password to restore.</small>');
+  }],
+  gdset: [["Backup settings", "Backup settings"], (b) => {
+    const files = pref("gdfiles", "0") === "1";
     card(b, [
       { l: "Frequency", v: pref("gdfreq", "1") === "7" ? "Weekly" : "Daily", f: () => optSheet([["1", "Daily"], ["7", "Weekly"]], "gdfreq", "Frequency", "1") },
       { l: "What to back up", v: files ? "Chats and files" : "Chats only", f: () => optSheet([["0", "Chats only"], ["1", "Chats and files"]], "gdfiles", "What to back up", "0") },
-      ...(files ? [{ l: "Files only on Wi-Fi", v: pref("gdwifi", "1") === "1" ? "On" : "Off", f: () => { setPref("gdwifi", pref("gdwifi", "1") === "1" ? "0" : "1"); refreshPg(); } }, { l: "Files are photos, voice messages and documents. They can make the backup large" }] : [{ l: "Chats means messages and contacts" }]),
+      ...(files ? [{ l: "Files only on Wi-Fi", v: pref("gdwifi", "1") === "1" ? "On" : "Off", f: () => { setPref("gdwifi", pref("gdwifi", "1") === "1" ? "0" : "1"); refreshPg(); } }] : []),
     ]);
-    card(b, [{ l: "Last backup", v: at ? new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "Never" }, ...(err ? [{ l: "Problem", v: err }] : []), { l: "Back up now", f: runNow }, { l: "A backup runs when you open BlinQ and one is due" }]);
-    card(b, [
-      { l: "Delete backup from Drive", f: async () => { if (!confirm("Delete the backup that is saved in your Google Drive?")) return; try { await gd.removeRemote(); toast("Deleted from Google Drive"); } catch (e) { toast(String(e.message || e).slice(0, 80)); } if (curPg === "gdrive") refreshPg(); } },
-      { l: "Turn off", f: () => { if (confirm("Turn off Google Drive backup? The backup already in your Drive stays there.")) { gd.disable(); refreshPg(); } } },
-    ]);
+    b.insertAdjacentHTML("beforeend", `<small class="gdn">Chats means messages and contacts.${files ? " Files are photos, voice messages and documents, and can make the backup large." : ""} A backup runs when you open BlinQ and one is due.</small>`);
   }],
   help: [["Help and feedback", "Help and feedback"], (b) => card(b, [{ i: "help", l: t("Version", "Version"), v: "v" + pkg.version }, { l: "BlinQ", v: t("Encrypted messaging", "Encrypted messaging") }])],
   edit: [["Profile", "Profile"], (b) => {
@@ -708,7 +741,7 @@ const openField = (k) => { fieldKey = k; openPg("field"); };
 function openPg(k) { curPg = k; const [[b, e], fn] = PG[k]; $("pgt").textContent = t(b, e); $("pgb").innerHTML = ""; fn($("pgb")); show("pg"); }
 const refreshPg = () => curPg && openPg(curPg);
 
-$("dotsb").onclick = () => dropdown($("dotsb"), [[showLocked ? t("Chats", "Chats") : t("Locked chats", "Locked chats"), async () => { if (showLocked) { showLocked = false; return renderList(); } if (!pinSet()) return toast(t("Set a PIN first (You → Privacy)", "Set a PIN first (You → Privacy)")); if (!(await verifyPin(prompt(t("Enter your PIN", "Enter your PIN")) || ""))) return toast(t("Wrong PIN", "Wrong PIN")); showLocked = true; showArch = false; renderList(); }], [showArch ? t("Chats", "Chats") : t("Archived chats", "Archived chats"), () => { showArch = !showArch; renderList(); }], [t("Add contact", "Add contact"), () => openAdd(false)], ["New group", () => newGroupPanel("g")]]);
+$("dotsb").onclick = () => dropdown($("dotsb"), [[showLocked ? t("Chats", "Chats") : t("Locked chats", "Locked chats"), async () => { if (showLocked) { showLocked = false; return renderList(); } if (!pinSet()) return toast(t("Set a PIN first (You → Privacy)", "Set a PIN first (You → Privacy)")); if (!(await verifyPin(prompt(t("Enter your PIN", "Enter your PIN")) || ""))) return toast(t("Wrong PIN", "Wrong PIN")); showLocked = true; showArch = false; renderList(); }, showLocked ? "chats" : "lock"], [showArch ? t("Chats", "Chats") : t("Archived chats", "Archived chats"), () => { showArch = !showArch; renderList(); }, showArch ? "chats" : "archive"], [t("Add contact", "Add contact"), () => openAdd(false), "plus"], ["New group", () => newGroupPanel("g"), "groups"]], true);
 $("shareqr").innerHTML = ic("share", 24); $("saveqr").innerHTML = ic("save", 24);
 $("scanb").onclick = () => openAdd(false);
 $("addb").onclick = () => openAdd(true);
@@ -768,8 +801,8 @@ function setDis(id, s, mine) {
   if (mine) tx(id, { k: "dis", s }).catch((e) => toast(e.message));
   if (cur === id) renderMsgs();
 }
-chatExtra.push((id, c) => ["⏳ Disappearing messages" + (c.dis ? ": " + DIS[c.dis] : ""), () => sheet([["Off", 0], ["1 hour", 3600], ["1 day", 86400], ["7 days", 604800]].map(([l, s]) => [l, () => setDis(id, s, true)]))]);
-chatExtra.push((id, c) => ["🔐 Safety code", () => { const s = safety(id); alert(s ? `You and ${c.name}'s code (must be identical on both phones):\n\n${s}\n\nCompare in person or by phone.` : "Code not ready yet, exchange a message first."); }]);
+chatExtra.push((id, c) => ["Disappearing messages" + (c.dis ? ": " + DIS[c.dis] : ""), () => sheet([["Off", 0], ["1 hour", 3600], ["1 day", 86400], ["7 days", 604800]].map(([l, s]) => [l, () => setDis(id, s, true)]), $("menu")), "timer"]);
+chatExtra.push((id, c) => ["Safety code", () => { const s = safety(id); alert(s ? `You and ${c.name}'s code (must be identical on both phones):\n\n${s}\n\nCompare in person or by phone.` : "Code not ready yet, exchange a message first."); }, "key"]);
 
 $("unl").onclick = async () => {
   if (await verifyPin(pinBuf)) {
@@ -833,7 +866,7 @@ function goBack() {
   if (!$("sheet").hidden) { $("sheet").hidden = true; return true; }
   if (stream) { stopCam(); return true; }
   if (curView === "chat" && !$("csq").hidden) { $("csb").click(); return true; }
-  if (curView === "pg") { if (curPg === "choose") openPg(chooseBack); else if (curPg === "field") openPg("edit"); else if (curPg === "blocked") openPg("privacy"); else if (curPg === "gdrive") openPg("storage"); else if (["starred", "media", "wp"].includes(curPg)) openInfo(cur); else show("you"); return true; }
+  if (curView === "pg") { if (curPg === "choose") openPg(chooseBack); else if (curPg === "field") openPg("edit"); else if (curPg === "blocked") openPg("privacy"); else if (curPg === "gdrive") openPg("storage"); else if (curPg === "gdset") openPg("gdrive"); else if (["starred", "media", "wp"].includes(curPg)) openInfo(cur); else show("you"); return true; }
   if (curView === "add") { stopCam(); show(lastMain); return true; }
   if (curView === "chat") { cur = null; show("list"); return true; }
   if (curView !== "list") { show("list"); return true; }
@@ -878,7 +911,7 @@ function react(m, e) {
 function delMenu(m) {
   const id = cur;
   sheet([["Delete for me", () => { if (m.mid) mdel("m:" + m.mid); saveChat(id, chat(id).filter((x) => x.i !== m.i)); renderMsgs(); }],
-    ...(m.o && !m.d ? [["Delete for everyone", () => tx(id, { k: "del", i: m.i }).then(() => { patchMsg(id, m.i, (x) => { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: "You deleted this message", d: 1, re: {} }); }); renderMsgs(); }).catch((er) => toast(er.message))]] : [])]);
+    ...(m.o && !m.d ? [["Delete for everyone", () => tx(id, { k: "del", i: m.i }).then(() => { patchMsg(id, m.i, (x) => { if (x.mid) mdel("m:" + x.mid); Object.assign(x, { x: "You deleted this message", d: 1, re: {} }); }); renderMsgs(); }).catch((er) => toast(er.message))]] : [])], document.querySelector(`#msgs .b[data-i="${CSS.escape(m.i)}"]`) || undefined);
 }
 const moreMenu = (m) => sheet([["Forward", () => fwPick(m)], [m.st ? "Unstar" : "Star", () => { patchMsg(cur, m.i, (x) => (x.st = !x.st)); renderMsgs(); }]]);
 function fwPick(m) {
@@ -1502,9 +1535,12 @@ function pushToggle() {
     if (first === "restored" && accountType() === "permanent") setPref("rekey", JSON.stringify(Object.entries(contacts()).filter(([, c]) => c.state === "ok" && !c.g && !c.b).map(([id]) => id)));
   }
   me = await loadOrCreateIdentity(); await initSignal();
-  connect(me, onMsg, (s) => ($("st").textContent = /^Disconnected/.test(s) ? "Offline" : ""), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); if (pref("pfv", "") !== "19") { setPref("pfv", "19"); broadcastProfile(); } rekey(); retryInbox(); });
+  connect(me, onMsg, (s) => ($("st").textContent = /^Disconnected/.test(s) ? "Offline" : ""), (ws) => { wsRef = ws; ws.send(JSON.stringify({ t: "prekeys", b: JSON.stringify(myBundle()) })); flushQ(); initPush(); sendTok(); sendBg(); if (pref("pfv", "") !== "21") { setPref("pfv", "21"); broadcastProfile(); } rekey(); retryInbox(); }, pres.incoming);
+  pres.init(me, (id) => id === cur && setStatus());
   applyLang(); syncBar(); applyIns(); setTimeout(applyIns, 400); setTimeout(applyIns, 1500); addEventListener("resize", applyIns); show("list"); purge(); if (!coldOpened) lock();
   const autoSync = () => syncNow(me).catch(() => {});
+  setInterval(() => { setStatus(); if (curView !== "chat" || document.hidden) pres.watch(null); }, 15000);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) pres.goingAway(); else if (curView === "chat" && cur) { const c = contacts()[cur]; pres.watch(null); pres.watch(c && !c.g && !c.b && !isRecipient(c) ? cur : null); } });
   const driveTick = () => { try { if (gd.available() && !document.hidden && !vault.locked() && $("lock").hidden && gd.due()) gd.backupNow(accountType(), { auto: true }).catch(() => {}); } catch {} };
   setTimeout(driveTick, 20000); setInterval(driveTick, 60000); document.addEventListener("visibilitychange", driveTick);
   autoSync(); setInterval(autoSync, 15000); addEventListener("online", autoSync); document.addEventListener("visibilitychange", autoSync);
