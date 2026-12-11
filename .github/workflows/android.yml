@@ -337,6 +337,10 @@ jobs:
 
       - name: Google Drive backup (authorization library)
         run: |
+          # The Google library needs Android 6.0 (API 23) or newer
+          sed -i -E 's/minSdkVersion *= *[0-9]+/minSdkVersion = 23/' android/variables.gradle
+          grep -n "minSdkVersion" android/variables.gradle
+          grep -q "minSdkVersion = 23" android/variables.gradle
           cat >> android/app/build.gradle <<'GRADLE'
           dependencies {
             implementation 'com.google.android.gms:play-services-auth:21.6.0'
